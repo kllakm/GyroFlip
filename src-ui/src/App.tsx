@@ -1,0 +1,566 @@
+import React, { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import {
+  Activity,
+  Crosshair,
+  Minus,
+  Power,
+  Settings,
+  Sliders,
+  Square,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import { ControllerDiagram } from './components/ControllerDiagram';
+import {
+  ActivationInput,
+  ActivationMode,
+  AppConfig,
+  CalibrationStatus,
+  EngineTelemetry,
+} from './types';
+
+type TabId = 'activation' | 'calibration' | 'monitor' | 'system';
+
+const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
+  { id: 'activation', label: 'Activation', icon: <Crosshair className="w-4 h-4" /> },
+  { id: 'calibration', label: 'Calibration', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'monitor', label: 'Axis Monitor', icon: <Activity className="w-4 h-4" /> },
+  { id: 'system', label: 'System', icon: <Settings className="w-4 h-4" /> },
+];
+
+const DEFAULT_CONFIG: AppConfig = {
+  enabled: true,
+  activation_mode: 'hold',
+  activation_input: 'lt',
+  trigger_threshold: 30,
+  start_with_windows: false,
+  start_minimized: false,
+  auto_hidhide: true,
+  space_station_path: '',
+  calibration: {
+    calibrated: false,
+    device_path: '',
+    vendor_id: 0,
+    product_id: 0,
+    usage_page: 0,
+    usage: 0,
+    report_id: 0,
+    byte_offset: 0,
+    format: 'i16_le',
+    center_raw: 0,
+    up_raw: 32767,
+    invert_raw_sign: false,
+  },
+};
+
+const DEFAULT_TELEMETRY: EngineTelemetry = {
+  connected_physical: false,
+  vigem_connected: false,
+  hid_connected: false,
+  hidhide_active: false,
+  activation_active: false,
+  toggle_latched: false,
+  combined_ry: 0,
+  raw_stick_y: 0,
+  gyro_y: 0,
+  output_ry: 0,
+  poll_hz: 0,
+  status_text: 'Initializing...',
+  error_text: null,
+};
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('activation');
+  const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
+  const [telemetry, setTelemetry] = useState<EngineTelemetry>(DEFAULT_TELEMETRY);
+  const [calStatus, setCalStatus] = useState<CalibrationStatus>({
+    stage: 'idle',
+    progress: 0,
+    message: 'Ready to calibrate raw right thumbstick Y-axis.',
+    candidate_count: 0,
+    result: null,
+  });
+  const [hidhideAvailable, setHidhideAvailable] = useState<boolean>(true);
+
+  const appWindow = getCurrentWindow();
+
+  useEffect(() => {
+    invoke<AppConfig>('get_config').then(setConfig).catch(() => {});
+    invoke<boolean>('check_hidhide_status').then(setHidhideAvailable).catch(() => {});
+
+    const unlistenToggle = listen<boolean>('gyroflip://toggled', (ev) => {
+      setConfig((prev) => ({ ...prev, enabled: ev.payload }));
+    });
+    const unlistenCfg = listen<AppConfig>('gyroflip://config_changed', (ev) => {
+      setConfig(ev.payload);
+    });
+    const unlistenCal = listen('gyroflip://open_calibration', () => {
+      setActiveTab('calibration');
+    });
+
+    const timer = setInterval(() => {
+      invoke<EngineTelemetry>('get_telemetry').then(setTelemetry).catch(() => {});
+      if (activeTab === 'calibration') {
+        invoke<CalibrationStatus>('get_calibration_status')
+          .then((st) => {
+            setCalStatus(st);
+            if (st.stage === 'completed' && st.result) {
+              setConfig((prev) => ({ ...prev, calibration: st.result! }));
+            }
+          })
+          .catch(() => {});
+      }
+    }, 33);
+
+    return () => {
+      clearInterval(timer);
+      unlistenToggle.then((f) => f());
+      unlistenCfg.then((f) => f());
+      unlistenCal.then((f) => f());
+    };
+  }, [activeTab]);
+
+  const updateConfig = async (next: AppConfig) => {
+    setConfig(next);
+    try {
+      const saved = await invoke<AppConfig>('update_config', { newConfig: next });
+      setConfig(saved);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSelectInput = async (input: ActivationInput) => {
+    setConfig((prev) => ({ ...prev, activation_input: input }));
+    try {
+      const saved = await invoke<AppConfig>('set_activation_input', { input });
+      setConfig(saved);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSelectMode = async (mode: ActivationMode) => {
+    setConfig((prev) => ({ ...prev, activation_mode: mode }));
+    try {
+      const saved = await invoke<AppConfig>('set_activation_mode', { mode });
+      setConfig(saved);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleToggleEnabled = async () => {
+    try {
+      const next = await invoke<boolean>('toggle_enabled');
+      setConfig((prev) => ({ ...prev, enabled: next }));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    try {
+      const def = await invoke<AppConfig>('reset_defaults');
+      setConfig(def);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const cycleTab = (dir: -1 | 1) => {
+    const idx = TABS.findIndex((t) => t.id === activeTab);
+    const nextIdx = (idx + dir + TABS.length) % TABS.length;
+    setActiveTab(TABS[nextIdx].id);
+  };
+
+  const renderAxisBar = (label: string, value: number, accent = '#1E90FF', subtitle?: string) => {
+    const clamped = Math.max(-32768, Math.min(32767, value));
+    const pct = Math.abs(clamped) / 32768 * 50;
+    const isPos = clamped >= 0;
+    return (
+      <div className="pill-surface rounded-xl px-4 py-3">
+        <div className="flex items-center justify-between mb-1.5">
+          <div>
+            <span className="text-xs font-medium text-[#EAECEF]">{label}</span>
+            {subtitle && <span className="ml-2 text-[11px] text-[#7F8691]">{subtitle}</span>}
+          </div>
+          <span className="font-mono text-xs text-[#EAECEF] tabular-nums">{value}</span>
+        </div>
+        <div className="relative h-2 bg-[#121417] rounded-full overflow-hidden border border-white/5">
+          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/20 z-10" />
+          <div
+            className="absolute top-0 bottom-0 transition-all duration-75"
+            style={{
+              backgroundColor: accent,
+              left: isPos ? '50%' : `${50 - pct}%`,
+              width: `${pct}%`,
+            }}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="gyroflip-bg w-full h-full rounded-xl border border-white/[0.08] flex flex-col overflow-hidden relative">
+      {/* Custom Frameless Titlebar */}
+      <div
+        data-tauri-drag-region
+        className="h-9 px-4 flex items-center justify-between shrink-0"
+      >
+        <div className="flex items-center gap-2.5 pointer-events-none">
+          <div className="w-2 h-2 rounded-full bg-[#1E90FF] shadow-[0_0_8px_#1E90FF]" />
+          <span className="text-xs font-semibold tracking-wider uppercase text-[#EAECEF]">
+            GyroFlip
+          </span>
+          <span className="text-[11px] text-[#7F8691]">Vader 5 Pro</span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleToggleEnabled}
+            title="Toggle GyroFlip (Ctrl+Alt+G)"
+            className={`mr-2 px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
+              config.enabled
+                ? 'bg-[#1E90FF]/15 border-[#1E90FF]/60 text-[#298CFF]'
+                : 'bg-[#2A2E35]/80 border-white/10 text-[#7F8691]'
+            }`}
+          >
+            <Power className="w-3 h-3" />
+            {config.enabled ? 'Enabled' : 'Bypassed'}
+          </button>
+
+          <button
+            onClick={() => appWindow.minimize()}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[#7F8691] hover:text-[#EAECEF] hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => appWindow.toggleMaximize()}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[#7F8691] hover:text-[#EAECEF] hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            <Square className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => appWindow.hide()}
+            title="Minimize to System Tray"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[#7F8691] hover:text-[#EAECEF] hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Top Navigation Bar */}
+      <div className="flex items-center justify-center gap-6 py-2 shrink-0">
+        <button
+          onClick={() => cycleTab(-1)}
+          className="pill-surface px-3 py-1 rounded-full text-[11px] font-semibold text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer"
+        >
+          LB
+        </button>
+
+        <div className="flex items-center gap-7">
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex flex-col items-center gap-1.5 px-2 py-1 transition-all cursor-pointer ${
+                  isActive ? 'text-[#298CFF]' : 'text-[#7F8691] hover:text-[#EAECEF]'
+                }`}
+              >
+                <div
+                  className={`p-1.5 rounded-lg transition-all ${
+                    isActive ? 'bg-[#1E90FF]/15 shadow-[0_0_14px_rgba(30,144,255,0.28)]' : ''
+                  }`}
+                >
+                  {tab.icon}
+                </div>
+                <span className="text-xs font-medium tracking-wide">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          onClick={() => cycleTab(1)}
+          className="pill-surface px-3 py-1 rounded-full text-[11px] font-semibold text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer"
+        >
+          RB
+        </button>
+      </div>
+
+      {/* Main Content Area with Left Curved Mode Rail */}
+      <div className="flex-1 relative flex items-center justify-center px-6 overflow-hidden">
+        {/* Left Floating Mode Rail */}
+        <div className="absolute left-5 top-1/2 -translate-y-1/2 rail-surface rounded-2xl p-2 flex flex-col gap-1 z-20 w-32">
+          <button
+            onClick={() => handleSelectMode('hold')}
+            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all cursor-pointer ${
+              config.activation_mode === 'hold'
+                ? 'text-[#298CFF] bg-[#1E90FF]/10'
+                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5'
+            }`}
+          >
+            Hold Mode
+          </button>
+          <button
+            onClick={() => handleSelectMode('toggle')}
+            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all cursor-pointer ${
+              config.activation_mode === 'toggle'
+                ? 'text-[#298CFF] bg-[#1E90FF]/10'
+                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5'
+            }`}
+          >
+            Toggle Mode
+          </button>
+        </div>
+
+        {/* Tab Views */}
+        {activeTab === 'activation' && (
+          <div className="w-full flex flex-col items-center justify-center pl-14">
+            <ControllerDiagram
+              selected={config.activation_input}
+              onSelect={handleSelectInput}
+            />
+          </div>
+        )}
+
+        {activeTab === 'calibration' && (
+          <div className="w-full max-w-lg pl-16 flex flex-col gap-4">
+            <div className="pill-surface rounded-2xl p-5">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#EAECEF]">
+                    Raw Stick HID Calibration Wizard
+                  </h2>
+                  <p className="text-xs text-[#7F8691] mt-0.5">
+                    Auto-detects Vader 5 Pro&apos;s vendor HID offset for physical right stick Y.
+                  </p>
+                </div>
+                {config.calibration.calibrated ? (
+                  <span className="flex items-center gap-1 text-xs text-[#298CFF] font-medium">
+                    <CheckCircle2 className="w-4 h-4" /> Calibrated
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 text-xs text-amber-400 font-medium">
+                    <AlertCircle className="w-4 h-4" /> Required
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-[#121417]/80 rounded-xl p-3.5 border border-white/5 mb-4">
+                <div className="flex items-center justify-between text-xs mb-2">
+                  <span className="text-[#EAECEF]">{calStatus.message}</span>
+                  {(calStatus.stage === 'sampling_center' || calStatus.stage === 'sampling_up') && (
+                    <Loader2 className="w-3.5 h-3.5 text-[#1E90FF] animate-spin" />
+                  )}
+                </div>
+                <div className="h-1.5 w-full bg-[#2A2E35] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#1E90FF] transition-all duration-100"
+                    style={{ width: `${Math.round(calStatus.progress * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => invoke('start_calibration_center')}
+                  disabled={calStatus.stage === 'sampling_center' || calStatus.stage === 'sampling_up'}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#2A2E35] hover:bg-[#343942] disabled:opacity-50 text-xs font-medium text-[#EAECEF] border border-white/10 transition-colors cursor-pointer"
+                >
+                  1. Center Stick &amp; Sample
+                </button>
+                <button
+                  onClick={() => invoke('start_calibration_up')}
+                  disabled={calStatus.stage !== 'waiting_for_up'}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] disabled:bg-[#2A2E35] disabled:text-[#7F8691] text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  2. Push Straight Up &amp; Capture
+                </button>
+              </div>
+            </div>
+
+            {config.calibration.calibrated && (
+              <div className="pill-surface rounded-2xl p-4 grid grid-cols-3 gap-3 text-xs">
+                <div>
+                  <div className="text-[#7F8691]">VID / PID</div>
+                  <div className="font-mono text-[#EAECEF] mt-0.5">
+                    {config.calibration.vendor_id.toString(16).padStart(4, '0').toUpperCase()}:
+                    {config.calibration.product_id.toString(16).padStart(4, '0').toUpperCase()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#7F8691]">Report / Offset</div>
+                  <div className="font-mono text-[#EAECEF] mt-0.5">
+                    0x{config.calibration.report_id.toString(16).padStart(2, '0').toUpperCase()} @ byte{' '}
+                    {config.calibration.byte_offset} ({config.calibration.format})
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#7F8691]">Center / Up Raw</div>
+                  <div className="font-mono text-[#EAECEF] mt-0.5">
+                    {config.calibration.center_raw} / {config.calibration.up_raw}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'monitor' && (
+          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
+            <div className="grid grid-cols-4 gap-2 text-[11px]">
+              <div className="pill-surface rounded-xl p-2.5 text-center">
+                <div className="text-[#7F8691]">Physical</div>
+                <div className={telemetry.connected_physical ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
+                  {telemetry.connected_physical ? 'Connected' : 'Waiting'}
+                </div>
+              </div>
+              <div className="pill-surface rounded-xl p-2.5 text-center">
+                <div className="text-[#7F8691]">Vendor HID</div>
+                <div className={telemetry.hid_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
+                  {telemetry.hid_connected ? 'Streaming' : 'Idle'}
+                </div>
+              </div>
+              <div className="pill-surface rounded-xl p-2.5 text-center">
+                <div className="text-[#7F8691]">ViGEmBus</div>
+                <div className={telemetry.vigem_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-amber-400 mt-0.5'}>
+                  {telemetry.vigem_connected ? 'Ready' : 'Missing'}
+                </div>
+              </div>
+              <div className="pill-surface rounded-xl p-2.5 text-center">
+                <div className="text-[#7F8691]">Poll Rate</div>
+                <div className="text-[#EAECEF] font-mono font-semibold mt-0.5">
+                  {telemetry.poll_hz} Hz
+                </div>
+              </div>
+            </div>
+
+            {renderAxisBar('Combined XInput RY', telemetry.combined_ry, '#7F8691', 'Stick + Gyro')}
+            {renderAxisBar('Raw Physical Stick Y', telemetry.raw_stick_y, '#EAECEF', 'HID Stream')}
+            {renderAxisBar('Isolated Gyro Y', telemetry.gyro_y, '#298CFF', 'Combined - Raw')}
+            {renderAxisBar('Virtual Output RY', telemetry.output_ry, '#1E90FF', 'Sent to Game')}
+          </div>
+        )}
+
+        {activeTab === 'system' && (
+          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
+            <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3.5 text-xs">
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <div className="font-medium text-[#EAECEF]">Auto-Cloak Physical XInput (HidHide)</div>
+                  <div className="text-[#7F8691] text-[11px]">
+                    {hidhideAvailable
+                      ? 'HidHideCLI.exe detected • hides physical pad from games'
+                      : 'HidHideCLI.exe not found • install HidHide to prevent double input'}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.auto_hidhide}
+                  onChange={(e) => updateConfig({ ...config, auto_hidhide: e.target.checked })}
+                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              <div className="h-px bg-white/5" />
+
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <div className="font-medium text-[#EAECEF]">Start with Windows</div>
+                  <div className="text-[#7F8691] text-[11px]">Launch minimized to system tray on login</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.start_with_windows}
+                  onChange={(e) => updateConfig({ ...config, start_with_windows: e.target.checked })}
+                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              <div className="h-px bg-white/5" />
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-medium text-[#EAECEF]">LT / RT Activation Threshold</span>
+                  <span className="font-mono text-[#298CFF]">{config.trigger_threshold} / 255</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={240}
+                  value={config.trigger_threshold}
+                  onChange={(e) =>
+                    updateConfig({ ...config, trigger_threshold: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#1E90FF] cursor-pointer"
+                />
+              </div>
+
+              <div className="h-px bg-white/5" />
+
+              <div>
+                <div className="font-medium text-[#EAECEF] mb-1">
+                  Flydigi Space Station Path (Optional Override)
+                </div>
+                <input
+                  type="text"
+                  placeholder="Auto-detected if installed in Program Files"
+                  value={config.space_station_path}
+                  onChange={(e) => updateConfig({ ...config, space_station_path: e.target.value })}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#121417] border border-white/10 text-xs text-[#EAECEF] placeholder-[#7F8691]/60 focus:outline-none focus:border-[#1E90FF]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Action Bar & Status Footer */}
+      <div className="px-6 pb-4 pt-1 flex items-center justify-between shrink-0">
+        <div className="w-56 flex items-center gap-2 text-xs text-[#7F8691]">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              telemetry.activation_active && config.enabled
+                ? 'bg-[#1E90FF] shadow-[0_0_8px_#1E90FF]'
+                : telemetry.connected_physical
+                ? 'bg-emerald-400'
+                : 'bg-[#7F8691]/50'
+            }`}
+          />
+          <span className="truncate">{telemetry.status_text}</span>
+        </div>
+
+        <button
+          onClick={handleResetDefaults}
+          className="pill-surface px-5 py-2 rounded-lg text-xs font-medium text-[#EAECEF]/85 hover:text-[#EAECEF] hover:bg-[#323740] transition-colors cursor-pointer"
+        >
+          Reset Defaults
+        </button>
+
+        <div className="w-56 flex items-center justify-end gap-3 text-[11px] text-[#7F8691]">
+          <span>L / D-Pad Navigate</span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded-full border border-white/15 text-[10px]">A</kbd> Confirm
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded-full border border-white/15 text-[10px]">B</kbd> Close
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,424 @@
+pub mod calibration;
+pub mod config;
+pub mod engine;
+pub mod hid_reader;
+pub mod hidhide;
+pub mod vigem;
+pub mod xinput;
+
+use crate::calibration::CalibrationStatus;
+use crate::config::{
+    is_start_with_windows_enabled, load_config, save_config, set_start_with_windows,
+    ActivationInput, ActivationMode, AppConfig,
+};
+use crate::engine::{EngineHandle, EngineTelemetry};
+use std::sync::Arc;
+use tauri::{
+    image::Image,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State, WindowEvent,
+};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
+    RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, WM_ENDSESSION, WM_HOTKEY,
+    WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
+};
+
+const HOTKEY_TOGGLE_ID: i32 = 1;
+
+struct AppState {
+    engine: Arc<EngineHandle>,
+}
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> AppConfig {
+    let mut cfg = state.engine.config.lock().clone();
+    cfg.start_with_windows = is_start_with_windows_enabled();
+    cfg
+}
+
+#[tauri::command]
+fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<AppConfig, String> {
+    if new_config.start_with_windows != is_start_with_windows_enabled() {
+        set_start_with_windows(new_config.start_with_windows)?;
+    }
+    save_config(&new_config)?;
+    *state.engine.config.lock() = new_config.clone();
+    Ok(new_config)
+}
+
+#[tauri::command]
+fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let current = state.engine.config.lock().clone();
+    let mut def = AppConfig::default();
+    // Preserve calibration & autostart unless user explicitly recalibrates
+    def.calibration = current.calibration;
+    def.start_with_windows = is_start_with_windows_enabled();
+    save_config(&def)?;
+    *state.engine.config.lock() = def.clone();
+    Ok(def)
+}
+
+#[tauri::command]
+fn get_telemetry(state: State<'_, AppState>) -> EngineTelemetry {
+    state.engine.telemetry.lock().clone()
+}
+
+#[tauri::command]
+fn start_calibration_center(state: State<'_, AppState>) {
+    state.engine.calibration.start_center_capture();
+}
+
+#[tauri::command]
+fn start_calibration_up(state: State<'_, AppState>) {
+    let cfg_arc = state.engine.config.clone();
+    state.engine.calibration.start_up_capture(move |cal| {
+        let mut cfg = cfg_arc.lock();
+        cfg.calibration = cal;
+        let _ = save_config(&cfg);
+    });
+}
+
+#[tauri::command]
+fn get_calibration_status(state: State<'_, AppState>) -> CalibrationStatus {
+    state.engine.calibration.status.lock().clone()
+}
+
+#[tauri::command]
+fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut cfg = state.engine.config.lock();
+    cfg.enabled = !cfg.enabled;
+    let enabled = cfg.enabled;
+    save_config(&cfg)?;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
+    let mut cfg = state.engine.config.lock();
+    cfg.activation_input = input;
+    save_config(&cfg)?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
+    let mut cfg = state.engine.config.lock();
+    cfg.activation_mode = mode;
+    save_config(&cfg)?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn check_hidhide_status() -> bool {
+    hidhide::locate_hidhide_cli().is_some()
+}
+
+unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> windows::Win32::Foundation::BOOL {
+    hidhide::restore_cloak_failsafe();
+    windows::Win32::Foundation::FALSE
+}
+
+unsafe extern "system" fn hidden_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_QUERYENDSESSION | WM_ENDSESSION => {
+            hidhide::restore_cloak_failsafe();
+            LRESULT(1)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) {
+    std::thread::spawn(move || unsafe {
+        let class_name: Vec<u16> = "GyroFlipHiddenMsgClass\0".encode_utf16().collect();
+        let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(hidden_wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(class_name.as_ptr()),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            hinstance,
+            None,
+        )
+        .unwrap_or_default();
+
+        // Register global hotkey Ctrl+Alt+G (0x47)
+        let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE_ID, MOD_CONTROL | MOD_ALT, 0x47);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_TOGGLE_ID {
+                let enabled = {
+                    let mut cfg = engine.config.lock();
+                    cfg.enabled = !cfg.enabled;
+                    let _ = save_config(&cfg);
+                    cfg.enabled
+                };
+                let _ = app.emit("gyroflip://toggled", enabled);
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE_ID);
+        PostQuitMessage(0);
+    });
+}
+
+fn build_tray_icon() -> Image<'static> {
+    // 32x32 procedural electric-blue & charcoal icon RGBA
+    let size = 32usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let idx = (y * size + x) * 4;
+            let dx = x as f32 - 15.5;
+            let dy = y as f32 - 15.5;
+            let r = (dx * dx + dy * dy).sqrt();
+            if r <= 14.5 {
+                if r >= 11.0 || ((dx.abs() < 2.2 || dy.abs() < 2.2) && r < 8.5) {
+                    // Electric blue #1E90FF
+                    rgba[idx] = 0x1E;
+                    rgba[idx + 1] = 0x90;
+                    rgba[idx + 2] = 0xFF;
+                    rgba[idx + 3] = 255;
+                } else {
+                    // Charcoal #1B1E23
+                    rgba[idx] = 0x1B;
+                    rgba[idx + 1] = 0x1E;
+                    rgba[idx + 2] = 0x23;
+                    rgba[idx + 3] = 255;
+                }
+            }
+        }
+    }
+    Image::new_owned(rgba, size as u32, size as u32)
+}
+
+pub fn run() {
+    // Failsafe panic hook so HidHide never stays cloaked on crash
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        hidhide::restore_cloak_failsafe();
+        default_hook(info);
+    }));
+
+    unsafe {
+        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+    }
+
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+    let mut cfg = load_config();
+    cfg.start_with_windows = is_start_with_windows_enabled();
+
+    let engine = Arc::new(EngineHandle::start(cfg.clone()));
+
+    let engine_for_tray = engine.clone();
+    let engine_for_hotkey = engine.clone();
+    let engine_for_exit = engine.clone();
+
+    tauri::Builder::default()
+        .manage(AppState {
+            engine: engine.clone(),
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            update_config,
+            reset_defaults,
+            get_telemetry,
+            start_calibration_center,
+            start_calibration_up,
+            get_calibration_status,
+            toggle_enabled,
+            set_activation_input,
+            set_activation_mode,
+            check_hidhide_status,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            spawn_hotkey_and_session_listener(handle.clone(), engine_for_hotkey);
+
+            if start_minimized {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
+
+            let open_item = MenuItem::with_id(app, "open", "Open GyroFlip", true, None::<&str>)?;
+            let enabled_item = CheckMenuItem::with_id(
+                app,
+                "enabled",
+                "Enabled (Ctrl+Alt+G)",
+                true,
+                cfg.enabled,
+                None::<&str>,
+            )?;
+            let hold_item = CheckMenuItem::with_id(
+                app,
+                "mode_hold",
+                "Mode: Hold",
+                true,
+                cfg.activation_mode == ActivationMode::Hold,
+                None::<&str>,
+            )?;
+            let toggle_item = CheckMenuItem::with_id(
+                app,
+                "mode_toggle",
+                "Mode: Toggle",
+                true,
+                cfg.activation_mode == ActivationMode::Toggle,
+                None::<&str>,
+            )?;
+            let calibrate_item =
+                MenuItem::with_id(app, "calibrate", "Calibrate Raw Stick", true, None::<&str>)?;
+            let autostart_item = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Start with Windows",
+                true,
+                cfg.start_with_windows,
+                None::<&str>,
+            )?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let exit_item = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
+
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &open_item,
+                    &sep1,
+                    &enabled_item,
+                    &hold_item,
+                    &toggle_item,
+                    &calibrate_item,
+                    &autostart_item,
+                    &sep2,
+                    &exit_item,
+                ],
+            )?;
+
+            let enabled_ref = enabled_item.clone();
+            let hold_ref = hold_item.clone();
+            let toggle_ref = toggle_item.clone();
+            let autostart_ref = autostart_item.clone();
+
+            TrayIconBuilder::new()
+                .icon(build_tray_icon())
+                .tooltip("GyroFlip • Vader 5 Pro")
+                .menu(&menu)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                })
+                .on_menu_event(move |app, event| {
+                    let id = event.id().as_ref();
+                    match id {
+                        "open" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "enabled" => {
+                            let mut c = engine_for_tray.config.lock();
+                            c.enabled = !c.enabled;
+                            let _ = save_config(&c);
+                            let _ = enabled_ref.set_checked(c.enabled);
+                            let _ = app.emit("gyroflip://toggled", c.enabled);
+                        }
+                        "mode_hold" => {
+                            let mut c = engine_for_tray.config.lock();
+                            c.activation_mode = ActivationMode::Hold;
+                            let _ = save_config(&c);
+                            let _ = hold_ref.set_checked(true);
+                            let _ = toggle_ref.set_checked(false);
+                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                        }
+                        "mode_toggle" => {
+                            let mut c = engine_for_tray.config.lock();
+                            c.activation_mode = ActivationMode::Toggle;
+                            let _ = save_config(&c);
+                            let _ = hold_ref.set_checked(false);
+                            let _ = toggle_ref.set_checked(true);
+                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                        }
+                        "calibrate" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                            let _ = app.emit("gyroflip://open_calibration", ());
+                        }
+                        "autostart" => {
+                            let next = !is_start_with_windows_enabled();
+                            if set_start_with_windows(next).is_ok() {
+                                let mut c = engine_for_tray.config.lock();
+                                c.start_with_windows = next;
+                                let _ = save_config(&c);
+                                let _ = autostart_ref.set_checked(next);
+                            }
+                        }
+                        "exit" => {
+                            engine_for_tray.stop();
+                            app.exit(0);
+                        }
+                        _ => {}
+                    }
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building GyroFlip")
+        .run(move |_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                engine_for_exit.stop();
+            }
+        });
+}

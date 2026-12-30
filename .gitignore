@@ -1,0 +1,7 @@
+node_modules/
+target/
+dist/
+src-ui/dist/
+src-installer/ui/dist/
+src-installer/payload/
+*.log

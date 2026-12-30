@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: #EAECEF;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.gyroflip-bg {
+  background:
+    radial-gradient(ellipse 60% 45% at 50% 35%, rgba(30, 144, 255, 0.14) 0%, rgba(27, 30, 35, 0) 70%),
+    radial-gradient(circle at 50% 45%, #1F2329 0%, #1B1E23 45%, #121417 100%);
+}
+
+.pill-surface {
+  background: rgba(42, 46, 53, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(8px);
+}
+
+.rail-surface {
+  background: linear-gradient(180deg, rgba(42, 46, 53, 0.72) 0%, rgba(32, 35, 41, 0.85) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}

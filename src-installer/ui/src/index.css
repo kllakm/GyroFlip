@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: #EAECEF;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.setup-bg {
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 25%, rgba(30, 144, 255, 0.14) 0%, rgba(27, 30, 35, 0) 70%),
+    radial-gradient(circle at 50% 45%, #1F2329 0%, #1B1E23 50%, #121417 100%);
+}
+
+.card-surface {
+  background: rgba(42, 46, 53, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(8px);
+}
