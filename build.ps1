@@ -33,8 +33,8 @@ Pop-Location
 Write-Host "=== [1.5/4] Preparing Delay-Load WebView2Loader Import Lib ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $DelayLibDir | Out-Null
 $Wv2Src = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match "\\x64\\" } |
-    Select-Object -First 1 -ExpandProperty FullName
+Where-Object { $_.FullName -match "\\x64\\" } |
+Select-Object -First 1 -ExpandProperty FullName
 if (-not $Wv2Src) {
     $Wv2Src = Join-Path $Root "src-engine\target\release\WebView2Loader.dll"
 }
@@ -59,7 +59,7 @@ GetAvailableCoreWebView2BrowserVersionStringWithOptions
 
 Write-Host "=== [2/4] Building Rust Engine & Tauri App (src-engine) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $Root "src-engine")
-cargo build --release
+cargo build --release --features tauri/custom-protocol
 $EngineExe = Join-Path $Root "src-engine\target\release\GyroFlip.exe"
 if (-not (Test-Path $EngineExe)) {
     throw "Expected GyroFlip.exe at $EngineExe"
@@ -80,7 +80,8 @@ if (-not $SkipDriverDownload) {
         $vigemAsset = $vigemRel.assets | Where-Object { $_.name -match "\.(msi|exe)$" } | Select-Object -First 1
         if (-not $vigemAsset) { throw "Could not locate ViGEmBus release asset." }
         Invoke-WebRequest -Uri $vigemAsset.browser_download_url -OutFile $VigemDest -UseBasicParsing
-    } else {
+    }
+    else {
         Write-Host "Using cached ViGEmBus installer." -ForegroundColor DarkGray
     }
 
@@ -90,7 +91,8 @@ if (-not $SkipDriverDownload) {
         $hhAsset = $hhRel.assets | Where-Object { $_.name -match "x64\.exe$" } | Select-Object -First 1
         if (-not $hhAsset) { throw "Could not locate HidHide x64 release asset." }
         Invoke-WebRequest -Uri $hhAsset.browser_download_url -OutFile $HidHideDest -UseBasicParsing
-    } else {
+    }
+    else {
         Write-Host "Using cached HidHide_x64.exe." -ForegroundColor DarkGray
     }
 }
@@ -104,7 +106,7 @@ npm run build
 Pop-Location
 
 Push-Location (Join-Path $Root "src-installer")
-cargo build --release
+cargo build --release --features tauri/custom-protocol
 $SetupExe = Join-Path $Root "src-installer\target\release\GyroFlip-Setup.exe"
 if (-not (Test-Path $SetupExe)) {
     throw "Expected GyroFlip-Setup.exe at $SetupExe"
