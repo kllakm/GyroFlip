@@ -4,4 +4,6 @@ dist/
 src-ui/dist/
 src-installer/ui/dist/
 src-installer/payload/
+delaylib/
+src-engine/WebView2Loader.dll
 *.log

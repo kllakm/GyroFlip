@@ -11,6 +11,7 @@ $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 $DistDir = Join-Path $Root "dist"
 $PayloadDir = Join-Path $Root "src-installer\payload"
+$DelayLibDir = Join-Path $Root "delaylib"
 
 # Refresh PATH from registry so newly installed tools (Rust, WinLibs MinGW) are visible
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -28,6 +29,33 @@ if (-not (Test-Path "node_modules")) {
 }
 npm run build
 Pop-Location
+
+Write-Host "=== [1.5/4] Preparing Delay-Load WebView2Loader Import Lib ===" -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $DelayLibDir | Out-Null
+$Wv2Src = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match "\\x64\\" } |
+    Select-Object -First 1 -ExpandProperty FullName
+if (-not $Wv2Src) {
+    $Wv2Src = Join-Path $Root "src-engine\target\release\WebView2Loader.dll"
+}
+if (Test-Path $Wv2Src) {
+    Copy-Item $Wv2Src (Join-Path $Root "src-engine\WebView2Loader.dll") -Force
+    New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
+    Copy-Item $Wv2Src (Join-Path $PayloadDir "WebView2Loader.dll") -Force
+    $DefPath = Join-Path $DelayLibDir "WebView2Loader.def"
+    $DelayLibPath = Join-Path $DelayLibDir "WebView2Loader.dll.lib"
+    @"
+LIBRARY "WebView2Loader.dll"
+EXPORTS
+CompareBrowserVersions
+CreateCoreWebView2Environment
+CreateCoreWebView2EnvironmentWithOptions
+GetAvailableCoreWebView2BrowserVersionString
+GetAvailableCoreWebView2BrowserVersionStringWithOptions
+"@ | Set-Content -Path $DefPath -Encoding ASCII
+    dlltool --input-def $DefPath --output-delaylib $DelayLibPath -m i386:x86-64
+    $env:RUSTFLAGS = "-L native=$DelayLibDir"
+}
 
 Write-Host "=== [2/4] Building Rust Engine & Tauri App (src-engine) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $Root "src-engine")
