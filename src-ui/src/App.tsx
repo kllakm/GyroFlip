@@ -86,6 +86,8 @@ export function App() {
     result: null,
   });
   const [hidhideAvailable, setHidhideAvailable] = useState<boolean>(true);
+  const [installingHidhide, setInstallingHidhide] = useState<boolean>(false);
+  const [hidhideMsg, setHidhideMsg] = useState<string | null>(null);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
 
   const appWindow = getCurrentWindow();
@@ -173,6 +175,22 @@ export function App() {
       setConfig((prev) => ({ ...prev, enabled: next }));
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleInstallHidhide = async () => {
+    setInstallingHidhide(true);
+    setHidhideMsg(null);
+    try {
+      const ok = await invoke<boolean>('install_hidhide');
+      setHidhideAvailable(ok);
+      if (!ok) {
+        setHidhideMsg('HidHide installer finished, but HidHideCLI.exe was not detected.');
+      }
+    } catch (e) {
+      setHidhideMsg(String(e));
+    } finally {
+      setInstallingHidhide(false);
     }
   };
 
@@ -485,22 +503,36 @@ export function App() {
         {activeTab === 'system' && (
           <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
             <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3.5 text-xs">
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="font-medium text-[#EAECEF]">Auto-Cloak Physical XInput (HidHide)</div>
-                  <div className="text-[#7F8691] text-[11px]">
-                    {hidhideAvailable
-                      ? 'HidHideCLI.exe detected • hides physical pad from games'
-                      : 'HidHide driver not installed • run GyroFlip-Setup.exe to install HidHide and prevent double input'}
+              <div className="flex items-center justify-between gap-3">
+                <label className="flex-1 flex items-center justify-between cursor-pointer">
+                  <div>
+                    <div className="font-medium text-[#EAECEF]">Auto-Cloak Physical XInput (HidHide)</div>
+                    <div className="text-[#7F8691] text-[11px]">
+                      {hidhideAvailable
+                        ? 'HidHideCLI.exe detected • hides physical pad from games'
+                        : hidhideMsg
+                        ? hidhideMsg
+                        : 'HidHide driver not installed • install to prevent double input'}
+                    </div>
                   </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.auto_hidhide}
-                  onChange={(e) => updateConfig({ ...config, auto_hidhide: e.target.checked })}
-                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer"
-                />
-              </label>
+                  <input
+                    type="checkbox"
+                    checked={config.auto_hidhide}
+                    onChange={(e) => updateConfig({ ...config, auto_hidhide: e.target.checked })}
+                    className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
+                  />
+                </label>
+                {!hidhideAvailable && (
+                  <button
+                    onClick={handleInstallHidhide}
+                    disabled={installingHidhide}
+                    className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {installingHidhide && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {installingHidhide ? 'Installing...' : 'Install'}
+                  </button>
+                )}
+              </div>
 
               <div className="h-px bg-white/5" />
 

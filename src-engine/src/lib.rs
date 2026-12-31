@@ -12,6 +12,8 @@ use crate::config::{
     ActivationInput, ActivationMode, AppConfig,
 };
 use crate::engine::{EngineHandle, EngineTelemetry};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
 use std::sync::Arc;
 use tauri::{
     image::Image,
@@ -26,10 +28,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
 };
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
-    RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, WM_ENDSESSION, WM_HOTKEY,
-    WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
+    RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_HIDE, WM_ENDSESSION,
+    WM_HOTKEY, WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
 };
 
 const HOTKEY_TOGGLE_ID: i32 = 1;
@@ -120,6 +124,70 @@ fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Resu
 #[tauri::command]
 fn check_hidhide_status() -> bool {
     hidhide::locate_hidhide_cli().is_some()
+}
+
+#[tauri::command]
+async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
+    if hidhide::locate_hidhide_cli().is_some() {
+        return Ok(true);
+    }
+
+    let hint = state.engine.config.lock().space_station_path.clone();
+    let auto_cloak = state.engine.config.lock().auto_hidhide;
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
+        let temp_exe = std::env::temp_dir().join("GyroFlip_HidHide_x64.exe");
+        let ps_dl = format!(
+            "$rel = Invoke-RestMethod 'https://api.github.com/repos/nefarius/HidHide/releases/latest'; \
+             $asset = $rel.assets | Where-Object {{ $_.name -match 'x64\\.exe$' }} | Select-Object -First 1; \
+             if (-not $asset) {{ throw 'HidHide x64 asset not found' }}; \
+             Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '{}' -UseBasicParsing",
+            temp_exe.display()
+        );
+
+        let dl_out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_dl])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Failed to start PowerShell download: {e}"))?;
+
+        if !dl_out.status.success() || !temp_exe.exists() {
+            let err = String::from_utf8_lossy(&dl_out.stderr);
+            return Err(format!("Failed to download HidHide: {err}"));
+        }
+
+        // Launch elevated silent installer (/S /v/qn) and wait for completion
+        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = format!("{}\0", temp_exe.display()).encode_utf16().collect();
+        let params: Vec<u16> = "/S /v/qn\0".encode_utf16().collect();
+
+        unsafe {
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOCLOSEPROCESS,
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                lpParameters: PCWSTR(params.as_ptr()),
+                nShow: SW_HIDE.0,
+                ..Default::default()
+            };
+            ShellExecuteExW(&mut sei)
+                .map_err(|e| format!("Elevation/launch cancelled or failed: {e}"))?;
+            if !sei.hProcess.is_invalid() {
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+            }
+        }
+
+        let _ = std::fs::remove_file(&temp_exe);
+        let installed = hidhide::locate_hidhide_cli().is_some();
+        if installed && auto_cloak {
+            let _ = hidhide::engage_cloak(&hint);
+        }
+        Ok(installed)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> windows::Win32::Foundation::BOOL {
@@ -262,6 +330,7 @@ pub fn run() {
             set_activation_input,
             set_activation_mode,
             check_hidhide_status,
+            install_hidhide,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
