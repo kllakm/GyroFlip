@@ -94,7 +94,12 @@ fn collect_instance_paths_from_json(val: &serde_json::Value, parent_friendly: &s
                 .and_then(|v| v.as_str())
                 .unwrap_or(parent_friendly);
 
-            for key in ["deviceInstancePath", "instanceId", "deviceId"] {
+            for key in [
+                "deviceInstancePath",
+                "baseContainerDeviceInstancePath",
+                "instanceId",
+                "deviceId",
+            ] {
                 if let Some(inst) = map.get(key).and_then(|v| v.as_str()) {
                     let trimmed = inst.trim();
                     if !trimmed.is_empty() {
@@ -155,6 +160,26 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
     }
     if let Some(ss_dir) = locate_space_station_dir(space_station_hint) {
         whitelist_dir_exes(&cli, &ss_dir, 0);
+    }
+
+    // Also whitelist any running Flydigi service/process outside the default install folder
+    if let Ok(out) = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Get-Process | Where-Object { $_.Path -and $_.Path -match 'flydigi|spacestation' } | Select-Object -ExpandProperty Path -Unique",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let p = line.trim();
+            if !p.is_empty() {
+                let _ = run_cli(&cli, &["--app-reg", p]);
+            }
+        }
     }
 
     // HidHideCLI v1.5+ --dev-gaming outputs JSON (often with nested `devices` arrays).
