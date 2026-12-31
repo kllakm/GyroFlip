@@ -86,6 +86,7 @@ export function App() {
     result: null,
   });
   const [hidhideAvailable, setHidhideAvailable] = useState<boolean>(true);
+  const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
 
   const appWindow = getCurrentWindow();
 
@@ -136,12 +137,23 @@ export function App() {
   };
 
   const handleSelectInput = async (input: ActivationInput) => {
+    if (input !== 'always') {
+      setLastTriggerInput(input);
+    }
     setConfig((prev) => ({ ...prev, activation_input: input }));
     try {
       const saved = await invoke<AppConfig>('set_activation_input', { input });
       setConfig(saved);
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleToggleAlways = () => {
+    if (config.activation_input === 'always') {
+      handleSelectInput(lastTriggerInput);
+    } else {
+      handleSelectInput('always');
     }
   };
 
@@ -346,6 +358,7 @@ export function App() {
             <ControllerDiagram
               selected={config.activation_input}
               onSelect={handleSelectInput}
+              onToggleAlways={handleToggleAlways}
             />
           </div>
         )}

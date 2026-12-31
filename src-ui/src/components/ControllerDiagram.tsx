@@ -4,6 +4,7 @@ import { ActivationInput } from '../types';
 interface ControllerDiagramProps {
   selected: ActivationInput;
   onSelect: (input: ActivationInput) => void;
+  onToggleAlways: () => void;
 }
 
 interface CalloutDef {
@@ -27,7 +28,11 @@ const CALLOUTS: CalloutDef[] = [
   { id: 'm1', label: 'M1', x: 402, y: 358, targetX: 402, targetY: 274, shape: 'paddle-right' },
 ];
 
-export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({ selected, onSelect }) => {
+export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
+  selected,
+  onSelect,
+  onToggleAlways,
+}) => {
   return (
     <div className="relative flex flex-col items-center justify-center w-full max-w-[700px] mx-auto">
       <svg
@@ -271,16 +276,30 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({ selected, 
         })}
       </svg>
 
-      {/* Always On Pill */}
+      {/* Always Active Toggle Switch */}
       <button
-        onClick={() => onSelect('always')}
-        className={`mt-1 px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+        type="button"
+        role="switch"
+        aria-checked={selected === 'always'}
+        onClick={onToggleAlways}
+        className={`mt-1 px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border flex items-center gap-3 ${
           selected === 'always'
-            ? 'bg-[#1E90FF]/20 border-[#1E90FF] text-[#298CFF] shadow-[0_0_16px_rgba(30,144,255,0.25)]'
+            ? 'bg-[#1E90FF]/15 border-[#1E90FF]/80 text-[#EAECEF] shadow-[0_0_16px_rgba(30,144,255,0.22)]'
             : 'bg-[#2A2E35]/75 border-white/10 text-[#7F8691] hover:text-[#EAECEF] hover:border-white/20'
         }`}
       >
-        Always Active (No Trigger Required)
+        <span>Always Active (No Trigger Required)</span>
+        <span
+          className={`relative inline-flex h-4 w-8 shrink-0 items-center rounded-full transition-colors ${
+            selected === 'always' ? 'bg-[#1E90FF]' : 'bg-[#16181D] border border-white/15'
+          }`}
+        >
+          <span
+            className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+              selected === 'always' ? 'translate-x-4' : 'translate-x-0.5'
+            }`}
+          />
+        </span>
       </button>
     </div>
   );
