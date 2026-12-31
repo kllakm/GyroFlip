@@ -3,6 +3,7 @@ import { ActivationInput } from '../types';
 
 interface ControllerDiagramProps {
   selected: ActivationInput;
+  focused?: ActivationInput | null;
   onSelect: (input: ActivationInput) => void;
   onToggleAlways: () => void;
 }
@@ -30,6 +31,7 @@ const CALLOUTS: CalloutDef[] = [
 
 export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
   selected,
+  focused,
   onSelect,
   onToggleAlways,
 }) => {
@@ -189,9 +191,14 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
         {/* Interactive Radial Callout Buttons */}
         {CALLOUTS.map((c) => {
           const isActive = selected === c.id;
-          const stroke = isActive ? '#1E90FF' : '#5E6572';
-          const fill = isActive ? 'rgba(30, 144, 255, 0.16)' : 'rgba(27, 30, 35, 0.72)';
-          const textColor = isActive ? '#298CFF' : '#9CA3AF';
+          const isFocused = focused === c.id;
+          const stroke = isActive ? '#1E90FF' : isFocused ? '#EAECEF' : '#5E6572';
+          const fill = isActive
+            ? 'rgba(30, 144, 255, 0.16)'
+            : isFocused
+            ? 'rgba(234, 236, 239, 0.10)'
+            : 'rgba(27, 30, 35, 0.72)';
+          const textColor = isActive ? '#298CFF' : isFocused ? '#EAECEF' : '#9CA3AF';
 
           return (
             <g
@@ -272,8 +279,12 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
         role="switch"
         aria-checked={selected === 'always'}
         onClick={onToggleAlways}
-        className={`mt-1 px-2 py-1 text-xs font-medium transition-colors cursor-pointer flex items-center gap-3 ${
-          selected === 'always' ? 'text-[#EAECEF]' : 'text-[#7F8691] hover:text-[#EAECEF]'
+        className={`mt-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-3 ${
+          selected === 'always'
+            ? 'text-[#EAECEF]'
+            : focused === 'always'
+            ? 'text-[#EAECEF] bg-white/10'
+            : 'text-[#7F8691] hover:text-[#EAECEF]'
         }`}
       >
         <span>Always Active (No Trigger Required)</span>

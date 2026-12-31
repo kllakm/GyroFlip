@@ -105,6 +105,7 @@ export function App() {
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [onboardingStep, setOnboardingStep] = useState<number>(0);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
+  const [focusedInput, setFocusedInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const [serviceStatus, setServiceStatus] = useState<ServiceStatusInfo>({
     installed: false,
@@ -115,6 +116,28 @@ export function App() {
   const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
   const [serviceMsg, setServiceMsg] = useState<string | null>(null);
   const prevButtonsRef = React.useRef<number>(0);
+  const uiStateRef = React.useRef({
+    activeTab,
+    wizardOpen,
+    calStage: calStatus.stage,
+    showOnboarding,
+    onboardingStep,
+    calibrated: config.calibration.calibrated,
+    focusedInput,
+    config,
+    lastTriggerInput,
+  });
+  uiStateRef.current = {
+    activeTab,
+    wizardOpen,
+    calStage: calStatus.stage,
+    showOnboarding,
+    onboardingStep,
+    calibrated: config.calibration.calibrated,
+    focusedInput,
+    config,
+    lastTriggerInput,
+  };
 
   const serviceLocked =
     serviceStatus.installed && (!serviceStatus.running || serviceStatus.disabled);
@@ -172,7 +195,9 @@ export function App() {
         const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
         const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
 
-        if (showOnboarding) {
+        const stSnapshot = uiStateRef.current;
+
+        if (stSnapshot.showOnboarding) {
           if (bPressed) {
             finishOnboarding(false);
           } else if (dpadPrev || lbPressed) {
@@ -180,21 +205,21 @@ export function App() {
           } else if (dpadNext || rbPressed) {
             setOnboardingStep((s) => Math.min(2, s + 1));
           } else if (aPressed) {
-            if (onboardingStep < 2) {
+            if (stSnapshot.onboardingStep < 2) {
               setOnboardingStep((s) => s + 1);
             } else {
-              finishOnboarding(!config.calibration.calibrated);
+              finishOnboarding(!stSnapshot.calibrated);
             }
           }
-        } else if (wizardOpen) {
+        } else if (stSnapshot.wizardOpen) {
           if (bPressed) {
             setWizardOpen(false);
           } else if (aPressed) {
-            if (calStatus.stage === 'idle' || calStatus.stage === 'failed') {
+            if (stSnapshot.calStage === 'idle' || stSnapshot.calStage === 'failed') {
               invoke('start_calibration_center');
-            } else if (calStatus.stage === 'waiting_for_up') {
+            } else if (stSnapshot.calStage === 'waiting_for_up') {
               invoke('start_calibration_up');
-            } else if (calStatus.stage === 'completed') {
+            } else if (stSnapshot.calStage === 'completed') {
               setWizardOpen(false);
             }
           }
@@ -210,19 +235,23 @@ export function App() {
               return TABS[(idx + 1) % TABS.length].id;
             });
           } else if (bPressed) {
-            appWindow.hide();
-          } else if (activeTab === 'activation' && (dpadPrev || dpadNext)) {
-            setConfig((c) => {
-              const idx = ACTIVATION_ORDER.indexOf(c.activation_input);
-              const dir = dpadNext ? 1 : -1;
-              const next = ACTIVATION_ORDER[(idx + dir + ACTIVATION_ORDER.length) % ACTIVATION_ORDER.length];
-              invoke<AppConfig>('set_activation_input', { input: next }).catch(() => {});
-              return { ...c, activation_input: next };
+            appWindow.close();
+          } else if (stSnapshot.activeTab === 'activation' && (dpadPrev || dpadNext)) {
+            const dir = dpadNext ? 1 : -1;
+            setFocusedInput((cur) => {
+              const idx = ACTIVATION_ORDER.indexOf(cur);
+              return ACTIVATION_ORDER[(idx + dir + ACTIVATION_ORDER.length) % ACTIVATION_ORDER.length];
             });
+          } else if (stSnapshot.activeTab === 'activation' && aPressed) {
+            if (stSnapshot.focusedInput === 'always') {
+              handleToggleAlways();
+            } else {
+              handleSelectInput(stSnapshot.focusedInput);
+            }
           }
         }
 
-        if (activeTab === 'calibration' || wizardOpen) {
+        if (stSnapshot.activeTab === 'calibration' || stSnapshot.wizardOpen) {
           const st = await invoke<CalibrationStatus>('get_calibration_status');
           setCalStatus(st);
           if (st.stage === 'completed' && st.result) {
@@ -242,7 +271,7 @@ export function App() {
       unlistenCfg.then((f) => f());
       unlistenCal.then((f) => f());
     };
-  }, [activeTab, wizardOpen, calStatus.stage, showOnboarding, onboardingStep, config.calibration.calibrated]);
+  }, []);
 
   const updateConfig = async (next: AppConfig) => {
     setConfig(next);
@@ -268,8 +297,9 @@ export function App() {
   };
 
   const handleToggleAlways = () => {
-    if (config.activation_input === 'always') {
-      handleSelectInput(lastTriggerInput);
+    const cur = uiStateRef.current.config;
+    if (cur.activation_input === 'always') {
+      handleSelectInput(uiStateRef.current.lastTriggerInput);
     } else {
       handleSelectInput('always');
     }
@@ -344,8 +374,9 @@ export function App() {
   const finishOnboarding = async (openCal: boolean) => {
     setShowOnboarding(false);
     setOnboardingStep(0);
-    if (!config.onboarding_completed) {
-      await updateConfig({ ...config, onboarding_completed: true });
+    const curCfg = uiStateRef.current.config;
+    if (!curCfg.onboarding_completed) {
+      await updateConfig({ ...curCfg, onboarding_completed: true });
     }
     if (openCal) {
       await invoke('reset_calibration').catch(() => {});
@@ -618,8 +649,15 @@ export function App() {
           <div className="w-full flex flex-col items-center justify-center pl-14">
             <ControllerDiagram
               selected={config.activation_input}
-              onSelect={handleSelectInput}
-              onToggleAlways={handleToggleAlways}
+              focused={focusedInput}
+              onSelect={(input) => {
+                setFocusedInput(input);
+                handleSelectInput(input);
+              }}
+              onToggleAlways={() => {
+                setFocusedInput('always');
+                handleToggleAlways();
+              }}
             />
           </div>
         )}
