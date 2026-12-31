@@ -238,13 +238,13 @@ export function App() {
           <button
             onClick={handleToggleEnabled}
             title="Toggle GyroFlip (Ctrl+Alt+G)"
-            className={`mr-2 px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
+            className={`mr-2 px-2 py-1 text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
               config.enabled
-                ? 'bg-[#1E90FF]/15 border-[#1E90FF]/60 text-[#298CFF]'
-                : 'bg-[#2A2E35]/80 border-white/10 text-[#7F8691]'
+                ? 'text-[#298CFF] hover:text-[#55A6FF]'
+                : 'text-[#7F8691] hover:text-[#EAECEF]'
             }`}
           >
-            <Power className="w-3 h-3" />
+            <Power className="w-3.5 h-3.5" />
             {config.enabled ? 'Enabled' : 'Bypassed'}
           </button>
 
@@ -491,7 +491,7 @@ export function App() {
                   <div className="text-[#7F8691] text-[11px]">
                     {hidhideAvailable
                       ? 'HidHideCLI.exe detected • hides physical pad from games'
-                      : 'HidHideCLI.exe not found • install HidHide to prevent double input'}
+                      : 'HidHide driver not installed • run GyroFlip-Setup.exe to install HidHide and prevent double input'}
                   </div>
                 </div>
                 <input
@@ -519,20 +519,30 @@ export function App() {
 
               <div className="h-px bg-white/5" />
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="font-medium text-[#EAECEF]">LT / RT Activation Threshold</span>
+              <div className={config.activation_input === 'always' ? 'opacity-45' : ''}>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-medium text-[#EAECEF]">
+                    In-App Trigger Threshold (LT / RT)
+                  </span>
                   <span className="font-mono text-[#298CFF]">{config.trigger_threshold} / 255</span>
+                </div>
+                <div className="text-[11px] text-[#7F8691] mb-1.5">
+                  {config.activation_input === 'always'
+                    ? 'Disabled while Always Active is enabled'
+                    : 'Only applies when LT or RT is selected in Hold / Toggle mode'}
                 </div>
                 <input
                   type="range"
                   min={5}
                   max={240}
+                  disabled={config.activation_input === 'always'}
                   value={config.trigger_threshold}
                   onChange={(e) =>
                     updateConfig({ ...config, trigger_threshold: Number(e.target.value) })
                   }
-                  className="w-full accent-[#1E90FF] cursor-pointer"
+                  className={`w-full accent-[#1E90FF] ${
+                    config.activation_input === 'always' ? 'cursor-not-allowed' : 'cursor-pointer'
+                  }`}
                 />
               </div>
 

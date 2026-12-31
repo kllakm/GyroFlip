@@ -22,8 +22,8 @@ const CALLOUTS: CalloutDef[] = [
   { id: 'rt', label: 'RT', x: 512, y: 42, targetX: 444, targetY: 112, shape: 'trigger-right' },
   { id: 'lb', label: 'LB', x: 205, y: 98, targetX: 252, targetY: 128, shape: 'bumper-left' },
   { id: 'rb', label: 'RB', x: 495, y: 98, targetX: 448, targetY: 128, shape: 'bumper-right' },
-  { id: 'l3', label: 'L3', x: 74, y: 185, targetX: 256, targetY: 185, shape: 'stick' },
-  { id: 'r3', label: 'R3', x: 626, y: 185, targetX: 386, targetY: 232, shape: 'stick' },
+  { id: 'l3', label: 'L3', x: 74, y: 185, targetX: 257, targetY: 178, shape: 'stick' },
+  { id: 'r3', label: 'R3', x: 626, y: 185, targetX: 387, targetY: 218, shape: 'stick' },
   { id: 'm2', label: 'M2', x: 298, y: 358, targetX: 298, targetY: 274, shape: 'paddle-left' },
   { id: 'm1', label: 'M1', x: 402, y: 358, targetX: 402, targetY: 274, shape: 'paddle-right' },
 ];
@@ -57,24 +57,6 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
             </feMerge>
           </filter>
         </defs>
-
-        {/* Dotted lead lines from callouts to controller */}
-        {CALLOUTS.map((c) => {
-          const isActive = selected === c.id;
-          return (
-            <line
-              key={`line-${c.id}`}
-              x1={c.x}
-              y1={c.y}
-              x2={c.targetX}
-              y2={c.targetY}
-              stroke={isActive ? '#1E90FF' : '#535A65'}
-              strokeWidth={isActive ? 1.6 : 1.1}
-              strokeDasharray="2.5 4.5"
-              opacity={isActive ? 0.95 : 0.6}
-            />
-          );
-        })}
 
         {/* Vader 5 Pro Silhouette */}
         <g transform="translate(175, 92)">
@@ -188,13 +170,31 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
             <circle cx="268" cy="102" r="9" />
             <text x="268" y="105" fill="#C8CDD6" stroke="none">A</text>
 
-            {/* C and Z buttons */}
-            <circle cx="250" cy="126" r="7.5" />
-            <text x="250" y="129" fill="#9AA2AF" stroke="none" fontSize="7">C</text>
-            <circle cx="272" cy="126" r="7.5" />
-            <text x="272" y="129" fill="#9AA2AF" stroke="none" fontSize="7">Z</text>
+            {/* C and Z buttons positioned relative to A and B like A/B are to X/Y */}
+            <circle cx="288" cy="121" r="6.5" />
+            <text x="288" y="123.5" fill="#9AA2AF" stroke="none" fontSize="6.5">C</text>
+            <circle cx="308" cy="102" r="6.5" />
+            <text x="308" y="104.5" fill="#9AA2AF" stroke="none" fontSize="6.5">Z</text>
           </g>
         </g>
+
+        {/* Dotted lead lines rendered in front of controller silhouette */}
+        {CALLOUTS.map((c) => {
+          const isActive = selected === c.id;
+          return (
+            <line
+              key={`line-${c.id}`}
+              x1={c.x}
+              y1={c.y}
+              x2={c.targetX}
+              y2={c.targetY}
+              stroke={isActive ? '#1E90FF' : '#535A65'}
+              strokeWidth={isActive ? 1.6 : 1.1}
+              strokeDasharray="2.5 4.5"
+              opacity={isActive ? 0.95 : 0.65}
+            />
+          );
+        })}
 
         {/* Interactive Radial Callout Buttons */}
         {CALLOUTS.map((c) => {
@@ -276,28 +276,25 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
         })}
       </svg>
 
-      {/* Always Active Toggle Switch */}
+      {/* Always Active Toggle Switch (borderless) */}
       <button
         type="button"
         role="switch"
         aria-checked={selected === 'always'}
         onClick={onToggleAlways}
-        className={`mt-1 px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border flex items-center gap-3 ${
-          selected === 'always'
-            ? 'bg-[#1E90FF]/15 border-[#1E90FF]/80 text-[#EAECEF] shadow-[0_0_16px_rgba(30,144,255,0.22)]'
-            : 'bg-[#2A2E35]/75 border-white/10 text-[#7F8691] hover:text-[#EAECEF] hover:border-white/20'
+        className={`mt-1 px-2 py-1 text-xs font-medium transition-colors cursor-pointer flex items-center gap-3 ${
+          selected === 'always' ? 'text-[#EAECEF]' : 'text-[#7F8691] hover:text-[#EAECEF]'
         }`}
       >
         <span>Always Active (No Trigger Required)</span>
         <span
           className={`relative inline-flex h-4 w-8 shrink-0 items-center rounded-full transition-colors ${
-            selected === 'always' ? 'bg-[#1E90FF]' : 'bg-[#16181D] border border-white/15'
+            selected === 'always' ? 'bg-[#1E90FF]' : 'bg-[#2A2E35]'
           }`}
         >
           <span
-            className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
-              selected === 'always' ? 'translate-x-4' : 'translate-x-0.5'
-            }`}
+            className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${selected === 'always' ? 'translate-x-4' : 'translate-x-0.5'
+              }`}
           />
         </span>
       </button>
