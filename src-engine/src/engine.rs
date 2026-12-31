@@ -133,11 +133,11 @@ fn restart_cloaked_xinput_nodes(hidden_instances: &[String]) {
     use std::os::windows::process::CommandExt;
     for inst in hidden_instances {
         let upper = inst.to_ascii_uppercase();
-        if upper.contains("&IG_00") || upper.contains("&MI_00") {
+        if upper.contains("&MI_00") || upper.contains("&IG_00") {
             let _ = std::process::Command::new("pnputil.exe")
                 .args(["/restart-device", inst])
                 .creation_flags(0x0800_0000)
-                .status();
+                .spawn();
         }
     }
 }
@@ -203,15 +203,22 @@ fn run_engine_loop(
     };
 
     // If the physical controller already held Slot 0 before HidHide cloaked it,
-    // atomically restart the cloaked XInput node (never disables) so ViGEmBus claims Slot 0 (Player 1).
+    // atomically restart the cloaked XInput node (never disables) and immediately reconnect
+    // ViGEmBus during the teardown window so ViGEmBus claims Slot 0 (Player 1).
     if hidhide_active && virtual_slot.is_some_and(|s| s != 0) && !hidden_list.is_empty() {
-        drop(vigem.take());
-        restart_cloaked_xinput_nodes(&hidden_list);
-        std::thread::sleep(Duration::from_millis(250));
-        let slots_retry = xinput.connected_slots();
-        if let Ok(v) = VigemFeeder::connect() {
-            vigem = Some(v);
-            virtual_slot = detect_virtual_slot(&xinput, &slots_retry);
+        for _ in 0..2 {
+            drop(vigem.take());
+            restart_cloaked_xinput_nodes(&hidden_list);
+            std::thread::sleep(Duration::from_millis(120));
+            let slots_retry = xinput.connected_slots();
+            if let Ok(v) = VigemFeeder::connect() {
+                vigem = Some(v);
+                virtual_slot = detect_virtual_slot(&xinput, &slots_retry);
+            }
+            if virtual_slot == Some(0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(350));
         }
     }
 
