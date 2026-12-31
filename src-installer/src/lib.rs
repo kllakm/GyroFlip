@@ -321,7 +321,7 @@ fn start_install(
                 return;
             }
             let status = Command::new(&hh_path)
-                .args(["/S", "/v/qn"])
+                .args(["/exenoui", "/qn", "/norestart"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
             match status {

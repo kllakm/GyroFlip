@@ -92,7 +92,7 @@ export function App() {
   const stepIndex = STEPS.findIndex((s) => s.id === progress.step);
 
   return (
-    <div className="setup-bg w-full h-full flex flex-col overflow-hidden">
+    <div className="setup-bg w-full h-full rounded-xl flex flex-col overflow-hidden">
       {/* Frameless Titlebar */}
       <div data-tauri-drag-region className="h-9 px-4 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 pointer-events-none">

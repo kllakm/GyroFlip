@@ -18,7 +18,8 @@
         "height": 480,
         "resizable": false,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
+        "shadow": false,
         "center": true
       }
     ],

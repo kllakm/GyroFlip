@@ -156,10 +156,10 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
             return Err(format!("Failed to download HidHide: {err}"));
         }
 
-        // Launch elevated silent installer (/S /v/qn) and wait for completion
+        // Launch elevated silent installer (/exenoui /qn /norestart) and wait for completion
         let verb: Vec<u16> = "runas\0".encode_utf16().collect();
         let file: Vec<u16> = format!("{}\0", temp_exe.display()).encode_utf16().collect();
-        let params: Vec<u16> = "/S /v/qn\0".encode_utf16().collect();
+        let params: Vec<u16> = "/exenoui /qn /norestart\0".encode_utf16().collect();
 
         unsafe {
             let mut sei = SHELLEXECUTEINFOW {
