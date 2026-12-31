@@ -87,6 +87,8 @@ pub struct AppConfig {
     pub auto_hidhide: bool,
     #[serde(default, alias = "gyro_flick_boost")]
     pub mouse_like_gyro: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     pub space_station_path: String,
     pub calibration: HidCalibration,
 }
@@ -102,6 +104,7 @@ impl Default for AppConfig {
             start_minimized: false,
             auto_hidhide: true,
             mouse_like_gyro: false,
+            onboarding_completed: false,
             space_station_path: String::new(),
             calibration: HidCalibration::default(),
         }

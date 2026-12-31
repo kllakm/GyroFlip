@@ -451,10 +451,6 @@ fn start_install(
 
         let _ = fs::remove_dir_all(&temp_dir);
 
-        if launch_after {
-            let _ = Command::new(&app_exe).spawn();
-        }
-
         let mut p = progress.lock();
         p.step = "done".to_string();
         p.progress = 1.0;
@@ -711,6 +707,14 @@ fn ensure_elevated() -> bool {
 }
 
 #[tauri::command]
+fn launch_installed_app() {
+    let app_exe = default_install_dir().join("GyroFlip.exe");
+    if app_exe.exists() {
+        let _ = Command::new(app_exe).spawn();
+    }
+}
+
+#[tauri::command]
 fn reboot_now() {
     let _ = Command::new("shutdown.exe")
         .args(["/r", "/t", "2"])
@@ -765,6 +769,7 @@ pub fn run() {
             get_progress,
             start_install,
             start_uninstall,
+            launch_installed_app,
             reboot_now,
         ])
         .run(tauri::generate_context!())

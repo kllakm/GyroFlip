@@ -16,6 +16,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ControllerDiagram } from './components/ControllerDiagram';
+import { OnboardingModal } from './components/OnboardingModal';
 import {
   ActivationInput,
   ActivationMode,
@@ -45,6 +46,7 @@ const DEFAULT_CONFIG: AppConfig = {
   start_minimized: false,
   auto_hidhide: true,
   mouse_like_gyro: false,
+  onboarding_completed: true,
   space_station_path: '',
   calibration: {
     calibrated: false,
@@ -106,6 +108,7 @@ export function App() {
   const [togglingService, setTogglingService] = useState<boolean>(false);
   const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
   const [rebootPending, setRebootPending] = useState<boolean>(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const prevButtonsRef = React.useRef<number>(0);
@@ -113,7 +116,14 @@ export function App() {
   const appWindow = getCurrentWindow();
 
   useEffect(() => {
-    invoke<AppConfig>('get_config').then(setConfig).catch(() => {});
+    invoke<AppConfig>('get_config')
+      .then((c) => {
+        setConfig(c);
+        if (!c.onboarding_completed) {
+          setShowOnboarding(true);
+        }
+      })
+      .catch(() => {});
     invoke<boolean>('check_hidhide_status').then(setHidhideAvailable).catch(() => {});
     invoke<ServiceStatusInfo>('get_service_status').then(setServiceStatus).catch(() => {});
     invoke<boolean>('check_reboot_pending').then(setRebootPending).catch(() => {});
@@ -821,15 +831,23 @@ export function App() {
                   <span className="font-medium text-[#EAECEF]">
                     Flydigi Space Station Path (Optional Override)
                   </span>
-                  <button
-                    onClick={async () => {
-                      const d = await invoke<string>('get_hidhide_diagnostics');
-                      setHidhideDiag(d);
-                    }}
-                    className="text-[11px] text-[#298CFF] hover:underline cursor-pointer"
-                  >
-                    Run HidHide Diagnostics
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setShowOnboarding(true)}
+                      className="text-[11px] text-[#7F8691] hover:text-[#EAECEF] cursor-pointer"
+                    >
+                      Welcome Guide
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const d = await invoke<string>('get_hidhide_diagnostics');
+                        setHidhideDiag(d);
+                      }}
+                      className="text-[11px] text-[#298CFF] hover:underline cursor-pointer"
+                    >
+                      Run HidHide Diagnostics
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -850,6 +868,31 @@ export function App() {
           </div>
         );
       })()}
+
+      {/* First-Run Onboarding Modal */}
+      {showOnboarding && (
+        <OnboardingModal
+          calibrated={config.calibration.calibrated}
+          onComplete={async (openCal) => {
+            setShowOnboarding(false);
+            if (!config.onboarding_completed) {
+              await updateConfig({ ...config, onboarding_completed: true });
+            }
+            if (openCal) {
+              await invoke('reset_calibration').catch(() => {});
+              setCalStatus({
+                stage: 'idle',
+                progress: 0,
+                message: 'Leave the right stick centered, then press A or click Continue.',
+                candidate_count: 0,
+                result: null,
+              });
+              setActiveTab('calibration');
+              setWizardOpen(true);
+            }
+          }}
+        />
+      )}
 
       {/* Service Stopped Restart Modal */}
       {serviceStoppedModal && (

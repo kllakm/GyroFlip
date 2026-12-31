@@ -37,6 +37,7 @@ export interface AppConfig {
   start_minimized: boolean;
   auto_hidhide: boolean;
   mouse_like_gyro: boolean;
+  onboarding_completed: boolean;
   space_station_path: string;
   calibration: HidCalibration;
 }

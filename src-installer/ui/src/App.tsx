@@ -309,8 +309,12 @@ export function App() {
         {progress.finished ? (
           <button
             onClick={async () => {
-              if (!info?.is_uninstall_mode && needsReboot && restartAfter && !progress.error) {
-                await invoke('reboot_now');
+              if (!info?.is_uninstall_mode && !progress.error) {
+                if (needsReboot && restartAfter) {
+                  await invoke('reboot_now');
+                } else if (!needsReboot && launchAfter) {
+                  await invoke('launch_installed_app');
+                }
               }
               appWindow.close();
             }}

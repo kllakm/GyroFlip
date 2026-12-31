@@ -113,6 +113,7 @@ fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
         let current = eng.config.lock().clone();
         let mut d = AppConfig::default();
         d.calibration = current.calibration;
+        d.onboarding_completed = current.onboarding_completed;
         save_config(&d)?;
         *eng.config.lock() = d.clone();
         d

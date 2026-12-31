@@ -80,6 +80,7 @@ fn handle_client(mut stream: TcpStream, engine: &Arc<EngineHandle>) {
             let current = engine.config.lock().clone();
             let mut def = AppConfig::default();
             def.calibration = current.calibration;
+            def.onboarding_completed = current.onboarding_completed;
             match save_config(&def) {
                 Ok(()) => {
                     *engine.config.lock() = def.clone();
