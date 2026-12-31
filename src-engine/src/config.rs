@@ -90,6 +90,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub minimize_to_tray: bool,
     #[serde(default)]
+    pub service_disabled: bool,
+    #[serde(default)]
     pub onboarding_completed: bool,
     pub space_station_path: String,
     pub calibration: HidCalibration,
@@ -107,6 +109,7 @@ impl Default for AppConfig {
             auto_hidhide: true,
             mouse_like_gyro: false,
             minimize_to_tray: false,
+            service_disabled: false,
             onboarding_completed: false,
             space_station_path: String::new(),
             calibration: HidCalibration::default(),

@@ -56,20 +56,18 @@ pub struct ServiceStatusInfo {
     pub disabled: bool,
 }
 
+fn service_exe_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let svc = exe.parent()?.join("GyroFlipService.exe");
+    if svc.exists() {
+        Some(svc)
+    } else {
+        None
+    }
+}
+
 fn query_service_status_sync() -> ServiceStatusInfo {
-    let q_out = Command::new("schtasks.exe")
-        .args(["/Query", "/TN", "GyroFlipBackground", "/FO", "LIST"])
-        .creation_flags(0x0800_0000)
-        .output();
-
-    let (installed, disabled) = match q_out {
-        Ok(o) if o.status.success() => {
-            let stdout = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
-            (true, stdout.contains("disabled"))
-        }
-        _ => (false, false),
-    };
-
+    let installed = service_exe_path().is_some();
     if !installed {
         return ServiceStatusInfo {
             installed: false,
@@ -78,12 +76,34 @@ fn query_service_status_sync() -> ServiceStatusInfo {
         };
     }
 
+    let cfg = load_config();
     let running = is_service_reachable();
 
     ServiceStatusInfo {
         installed,
         running,
-        disabled,
+        disabled: cfg.service_disabled,
+    }
+}
+
+fn launch_elevated_detached(exe: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file: Vec<u16> = format!("{exe}\0").encode_utf16().collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_HIDE,
+        )
+    };
+    if res.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err("Administrator permission cancelled or failed".to_string())
     }
 }
 
@@ -395,22 +415,30 @@ async fn get_service_status() -> Result<ServiceStatusInfo, String> {
 #[tauri::command]
 async fn set_background_service_enabled(enabled: bool) -> Result<ServiceStatusInfo, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ServiceStatusInfo, String> {
+        let mut cfg = load_config();
+        cfg.service_disabled = !enabled;
+        save_config(&cfg)?;
+
         if enabled {
-            run_elevated_cmd(
-                "cmd.exe",
-                "/C schtasks.exe /Change /TN GyroFlipBackground /ENABLE && schtasks.exe /Run /TN GyroFlipBackground",
-            )?;
-            for _ in 0..20 {
-                if is_service_reachable() {
-                    break;
+            if let Some(svc) = service_exe_path() {
+                let svc_str = svc.to_string_lossy().to_string();
+                launch_elevated_detached(&svc_str)?;
+                for _ in 0..20 {
+                    if is_service_reachable() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(150));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(150));
             }
+            let _ = Command::new("schtasks.exe")
+                .args(["/Change", "/TN", "GyroFlipBackground", "/ENABLE"])
+                .creation_flags(0x0800_0000)
+                .status();
         } else {
             let _ = send_request(&ServiceRequest::DisableService);
             let _ = run_elevated_cmd(
                 "cmd.exe",
-                "/C schtasks.exe /Change /TN GyroFlipBackground /DISABLE & schtasks.exe /End /TN GyroFlipBackground & taskkill.exe /F /IM GyroFlipService.exe",
+                "/C schtasks.exe /Change /TN GyroFlipBackground /DISABLE & taskkill.exe /F /IM GyroFlipService.exe",
             );
             hidhide::restore_cloak_failsafe();
         }
@@ -756,12 +784,6 @@ pub fn run() {
     cfg.start_with_windows = is_start_with_windows_enabled();
 
     let engine: Option<Arc<EngineHandle>> = if svc_status.installed {
-        if !svc_status.disabled && !svc_status.running {
-            let _ = Command::new("schtasks.exe")
-                .args(["/Run", "/TN", "GyroFlipBackground"])
-                .creation_flags(0x0800_0000)
-                .status();
-        }
         None
     } else {
         let default_hook = std::panic::take_hook();

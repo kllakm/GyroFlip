@@ -54,14 +54,42 @@ fn ensure_single_instance() -> bool {
     true
 }
 
-fn is_service_installed() -> bool {
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks.exe")
-        .args(["/Query", "/TN", "GyroFlipBackground"])
-        .creation_flags(0x0800_0000)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+fn background_service_exe_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let svc = exe.parent()?.join("GyroFlipService.exe");
+    if svc.exists() {
+        Some(svc)
+    } else {
+        None
+    }
+}
+
+fn launch_background_service_elevated(svc: &std::path::Path) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    let w_verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let w_file: Vec<u16> = format!("{}\0", svc.display()).encode_utf16().collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(w_verb.as_ptr()),
+            PCWSTR(w_file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_HIDE,
+        )
+    };
+    if res.0 as isize > 32 {
+        for _ in 0..20 {
+            if gyroflip::service_ipc::is_service_reachable() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    false
 }
 
 fn ensure_elevated() -> bool {
@@ -99,8 +127,12 @@ fn ensure_elevated() -> bool {
 }
 
 fn main() {
-    // Only elevate in standalone/portable mode when GyroFlipService is not installed
-    if !is_service_installed() && !gyroflip::service_ipc::is_service_reachable() {
+    let cfg = gyroflip::config::load_config();
+    if let Some(svc_exe) = background_service_exe_path() {
+        if !cfg.service_disabled && !gyroflip::service_ipc::is_service_reachable() {
+            let _ = launch_background_service_elevated(&svc_exe);
+        }
+    } else if !gyroflip::service_ipc::is_service_reachable() {
         if !ensure_elevated() {
             return;
         }

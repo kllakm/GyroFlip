@@ -437,7 +437,7 @@ fn start_install(
 
         update("install", 0.82, "Registering & starting GyroFlip background engine...");
         let tr_arg = format!("\"{}\"", svc_exe.display());
-        let create_out = Command::new("schtasks.exe")
+        let _ = Command::new("schtasks.exe")
             .args([
                 "/Create",
                 "/TN",
@@ -448,21 +448,20 @@ fn start_install(
                 "ONLOGON",
                 "/RL",
                 "HIGHEST",
+                "/IT",
                 "/F",
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
-        if let Ok(o) = create_out {
-            if !o.status.success() {
-                let err = String::from_utf8_lossy(&o.stderr);
-                fail(format!("Failed to register GyroFlipBackground task: {err}"));
-                return;
-            }
-        }
-        let _ = Command::new("schtasks.exe")
-            .args(["/Run", "/TN", "GyroFlipBackground"])
+
+        // Spawn directly in the current interactive desktop session (never Session 0)
+        if let Err(e) = Command::new(&svc_exe)
             .creation_flags(CREATE_NO_WINDOW)
-            .status();
+            .spawn()
+        {
+            fail(format!("Failed to launch GyroFlipService.exe: {e}"));
+            return;
+        }
 
         if record.vigem_installed_by_gyroflip || record.hidhide_installed_by_gyroflip {
             let now_s = std::time::SystemTime::now()
