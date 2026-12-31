@@ -137,6 +137,16 @@ fn run_engine_loop(
         }
     };
 
+    // Engage HidHide cloak BEFORE plugging in ViGEmBus so only physical controllers are hidden.
+    let mut hidhide_active = false;
+    let mut prev_connected = false;
+    if config.lock().auto_hidhide {
+        let hint = config.lock().space_station_path.clone();
+        if let Ok(hidden) = hidhide::engage_cloak(&hint) {
+            hidhide_active = !hidden.is_empty();
+        }
+    }
+
     // Snapshot connected XInput slots BEFORE plugging in ViGEmBus so we can identify the virtual slot.
     let slots_before = xinput.connected_slots();
     let mut vigem = match VigemFeeder::connect() {
@@ -163,15 +173,6 @@ fn run_engine_loop(
             if virtual_slot.is_some() {
                 break;
             }
-        }
-    }
-
-    let mut hidhide_active = false;
-    let mut prev_connected = false;
-    if config.lock().auto_hidhide {
-        let hint = config.lock().space_station_path.clone();
-        if let Ok(hidden) = hidhide::engage_cloak(&hint) {
-            hidhide_active = !hidden.is_empty();
         }
     }
 

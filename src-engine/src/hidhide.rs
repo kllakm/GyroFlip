@@ -177,17 +177,14 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
     }
 
     let mut to_hide = Vec::new();
-    for (inst, friendly) in candidates {
+    for (inst, _friendly) in candidates {
         let upper_inst = inst.to_ascii_uppercase();
-        let upper_name = friendly.to_ascii_uppercase();
 
-        let is_vigem = upper_inst.contains("VID_045E&PID_028E")
-            || upper_inst.contains("VIGEM")
-            || upper_inst.contains("ROOT\\")
-            || upper_name.contains("VIGEM")
-            || upper_name.contains("XBOX 360 CONTROLLER FOR WINDOWS");
+        // Only exclude ViGEmBus bus/root nodes; engage_cloak runs BEFORE VigemFeeder::connect()
+        // so all present gaming devices are physical controllers (including XInput Vader 5 Pro).
+        let is_vigem_bus = upper_inst.contains("VIGEM") || upper_inst.contains("ROOT\\");
 
-        if !is_vigem && !to_hide.contains(&inst) {
+        if !is_vigem_bus && !to_hide.contains(&inst) {
             if run_cli(&cli, &["--dev-hide", &inst]).is_ok() {
                 to_hide.push(inst);
             }
