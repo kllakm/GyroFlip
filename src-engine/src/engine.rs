@@ -110,8 +110,8 @@ impl Drop for TimerPeriodGuard {
 
 /// Mouse-like gyro response curve:
 /// 1) Zero-deadzone micro-aim: lifts even tiny movements (> 25) past typical game inner
-///    stick deadzones (~16%, 5200) so fine adjustments register immediately like a mouse.
-/// 2) Steep acceleration above 18% deflection so quick wrist flicks hit max turn speed right away.
+///    stick deadzones (~17%, 5500) so fine adjustments register immediately like a mouse.
+/// 2) Hits full stick deflection (±32767) at ~35% gyro input so quick wrist turns require much less travel.
 fn apply_mouse_like_gyro(val: i32) -> i32 {
     let abs = val.abs() as f64;
     if abs <= 25.0 {
@@ -119,13 +119,9 @@ fn apply_mouse_like_gyro(val: i32) -> i32 {
     }
     let sign = if val >= 0 { 1.0 } else { -1.0 };
     let norm = (abs / 32767.0).min(1.0);
-    let anti_dz = 5200.0;
-    let curved = if norm < 0.18 {
-        anti_dz + (32767.0 - anti_dz) * (norm / 0.18).powf(0.75) * 0.42
-    } else {
-        let fast = ((norm - 0.18) / 0.82).powf(0.85);
-        anti_dz + (32767.0 - anti_dz) * (0.42 + 0.58 * (fast * 1.45).min(1.0))
-    };
+    let anti_dz = 5500.0;
+    let scaled = (norm / 0.35).min(1.0).powf(0.75);
+    let curved = anti_dz + (32767.0 - anti_dz) * scaled;
     ((sign * curved).round() as i32).clamp(-32768, 32767)
 }
 

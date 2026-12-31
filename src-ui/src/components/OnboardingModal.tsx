@@ -177,7 +177,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             <div className="rounded-xl bg-[#1E90FF]/10 border border-[#1E90FF]/25 px-4 py-3 flex items-center gap-3 text-xs text-[#EAECEF]/90">
               <Info className="w-4 h-4 text-[#298CFF] shrink-0" />
               <span>
-                <strong className="text-[#EAECEF]">Game not detecting your controller?</strong> Open GyroFlip, turn your controller off then back on again—GyroFlip will automatically assign it to Player 1.
+                <strong className="text-[#EAECEF]">Game not detecting your controller?</strong> Some games only read Player 1. Make sure your controller is turned off when Windows boots, let GyroFlip start first, and then turn your controller on so the virtual Xbox 360 controller claims Player 1.
               </span>
             </div>
           </>
