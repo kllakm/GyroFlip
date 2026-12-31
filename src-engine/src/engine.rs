@@ -167,6 +167,7 @@ fn run_engine_loop(
     }
 
     let mut hidhide_active = false;
+    let mut prev_connected = false;
     if config.lock().auto_hidhide {
         let hint = config.lock().space_station_path.clone();
         if let Ok(hidden) = hidhide::engage_cloak(&hint) {
@@ -240,6 +241,11 @@ fn run_engine_loop(
         if let Some(slot) = phys_slot {
             if let Some(gp) = xinput.read_slot(slot) {
                 connected_physical = true;
+                if !prev_connected && cfg.auto_hidhide && !hidhide_active {
+                    if let Ok(hidden) = hidhide::engage_cloak(&cfg.space_station_path) {
+                        hidhide_active = !hidden.is_empty();
+                    }
+                }
                 buttons_mask = gp.wButtons.0;
                 combined_rx = gp.sThumbRX;
                 combined_ry = gp.sThumbRY;
@@ -260,7 +266,9 @@ fn run_engine_loop(
 
                 let comb_i32 = combined_ry as i32;
                 let raw_i32 = last_raw_stick_y as i32;
-                gyro_y = comb_i32 - raw_i32;
+                let raw_gyro = comb_i32 - raw_i32;
+                // Ignore tiny <1.3% curve/deadzone mismatch when gyro is inactive
+                gyro_y = if raw_gyro.abs() < 450 { 0 } else { raw_gyro };
 
                 let effective_gyro_y = if cfg.enabled && cfg.gyro_flick_boost && activation_active {
                     apply_flick_boost(gyro_y)
@@ -287,6 +295,7 @@ fn run_engine_loop(
         } else {
             prev_pressed = false;
         }
+        prev_connected = connected_physical;
 
         loop_count += 1;
         if hz_timer.elapsed() >= Duration::from_secs(1) {

@@ -576,28 +576,34 @@ export function App() {
 
         {activeTab === 'monitor' && (
           <div className="w-full max-w-xl pl-16 flex flex-col gap-2.5">
-            <div className="grid grid-cols-4 gap-2 text-[11px]">
-              <div className="pill-surface rounded-xl p-2 text-center">
+            <div className="grid grid-cols-5 gap-2 text-[11px]">
+              <div className="pill-surface rounded-xl p-2 text-center min-w-0">
                 <div className="text-[#7F8691]">Physical</div>
-                <div className={telemetry.connected_physical ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
+                <div className={telemetry.connected_physical ? 'text-[#298CFF] font-semibold mt-0.5 whitespace-nowrap' : 'text-[#7F8691] mt-0.5 whitespace-nowrap'}>
                   {telemetry.connected_physical ? 'Connected' : 'Waiting'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center min-w-0">
                 <div className="text-[#7F8691]">Vendor HID</div>
-                <div className={telemetry.hid_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
+                <div className={telemetry.hid_connected ? 'text-[#298CFF] font-semibold mt-0.5 whitespace-nowrap' : 'text-[#7F8691] mt-0.5 whitespace-nowrap'}>
                   {telemetry.hid_connected ? 'Streaming' : 'Idle'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center min-w-0">
                 <div className="text-[#7F8691]">ViGEmBus</div>
-                <div className={telemetry.vigem_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-amber-400 mt-0.5'}>
+                <div className={telemetry.vigem_connected ? 'text-[#298CFF] font-semibold mt-0.5 whitespace-nowrap' : 'text-amber-400 mt-0.5 whitespace-nowrap'}>
                   {telemetry.vigem_connected ? 'Ready' : 'Missing'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center min-w-0">
+                <div className="text-[#7F8691]">HidHide</div>
+                <div className={telemetry.hidhide_active ? 'text-[#298CFF] font-semibold mt-0.5 whitespace-nowrap' : 'text-amber-400 mt-0.5 whitespace-nowrap'}>
+                  {telemetry.hidhide_active ? 'Cloaked' : 'Exposed'}
+                </div>
+              </div>
+              <div className="pill-surface rounded-xl p-2 text-center min-w-0">
                 <div className="text-[#7F8691]">Poll Rate</div>
-                <div className="text-[#EAECEF] font-mono font-semibold mt-0.5">
+                <div className="text-[#EAECEF] font-mono font-semibold mt-0.5 tabular-nums whitespace-nowrap">
                   {telemetry.poll_hz} Hz
                 </div>
               </div>

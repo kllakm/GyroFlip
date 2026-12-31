@@ -40,22 +40,25 @@ pub fn locate_hidhide_cli() -> Option<PathBuf> {
     None
 }
 
-pub fn locate_space_station_exe(configured_path: &str) -> Option<PathBuf> {
+pub fn locate_space_station_dir(configured_path: &str) -> Option<PathBuf> {
     if !configured_path.is_empty() {
         let p = PathBuf::from(configured_path);
-        if p.exists() {
+        if p.is_file() {
+            return p.parent().map(PathBuf::from);
+        }
+        if p.is_dir() {
             return Some(p);
         }
     }
     let candidates = [
-        r"C:\Program Files (x86)\Flydigi Space Station\Flydigi Space Station.exe",
-        r"C:\Program Files\Flydigi Space Station\Flydigi Space Station.exe",
-        r"C:\Program Files (x86)\Flydigi\Space Station\Flydigi Space Station.exe",
-        r"C:\Program Files\Flydigi\Space Station\Flydigi Space Station.exe",
+        r"C:\Program Files (x86)\Flydigi Space Station",
+        r"C:\Program Files\Flydigi Space Station",
+        r"C:\Program Files (x86)\Flydigi\Space Station",
+        r"C:\Program Files\Flydigi\Space Station",
     ];
     for p in candidates {
         let pb = PathBuf::from(p);
-        if pb.exists() {
+        if pb.is_dir() {
             return Some(pb);
         }
     }
@@ -77,7 +80,69 @@ fn run_cli(cli: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Enable HidHide cloaking: whitelist GyroFlip + Flydigi Space Station, hide physical XInput device(s), turn cloak on.
+fn collect_instance_paths_from_json(val: &serde_json::Value, parent_friendly: &str, out: &mut Vec<(String, String)>) {
+    match val {
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_instance_paths_from_json(item, parent_friendly, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let friendly = map
+                .get("friendlyName")
+                .or_else(|| map.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(parent_friendly);
+
+            for key in ["deviceInstancePath", "instanceId", "deviceId"] {
+                if let Some(inst) = map.get(key).and_then(|v| v.as_str()) {
+                    let trimmed = inst.trim();
+                    if !trimmed.is_empty() {
+                        out.push((trimmed.to_string(), friendly.to_string()));
+                    }
+                }
+            }
+
+            for (_, v) in map {
+                if v.is_array() || v.is_object() {
+                    collect_instance_paths_from_json(v, friendly, out);
+                }
+            }
+        }
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.contains('\\') && (trimmed.to_ascii_uppercase().starts_with("HID\\") || trimmed.to_ascii_uppercase().starts_with("USB\\")) {
+                out.push((trimmed.to_string(), parent_friendly.to_string()));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn whitelist_dir_exes(cli: &Path, dir: &Path, depth: u8) {
+    if depth > 2 {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                    if ext.eq_ignore_ascii_case("exe") {
+                        if let Some(s) = p.to_str() {
+                            let _ = run_cli(cli, &["--app-reg", s]);
+                        }
+                    }
+                }
+            } else if p.is_dir() {
+                whitelist_dir_exes(cli, &p, depth + 1);
+            }
+        }
+    }
+}
+
+/// Enable HidHide cloaking: whitelist GyroFlip + all Flydigi Space Station EXEs/services,
+/// hide physical controller instances, and turn cloak on.
 pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
     let Some(cli) = locate_hidhide_cli() else {
         return Err("HidHideCLI.exe not found".to_string());
@@ -88,77 +153,43 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
             let _ = run_cli(&cli, &["--app-reg", s]);
         }
     }
-    if let Some(ss) = locate_space_station_exe(space_station_hint) {
-        if let Some(s) = ss.to_str() {
-            let _ = run_cli(&cli, &["--app-reg", s]);
-        }
+    if let Some(ss_dir) = locate_space_station_dir(space_station_hint) {
+        whitelist_dir_exes(&cli, &ss_dir, 0);
     }
 
-    // List gaming devices; try --dev-gaming first, then --dev-list.
-    // HidHideCLI v1.5+ outputs JSON, older versions output plain lines.
-    let dev_list = run_cli(&cli, &["--dev-gaming"])
+    // HidHideCLI v1.5+ --dev-gaming outputs JSON (often with nested `devices` arrays).
+    let dev_json = run_cli(&cli, &["--dev-gaming"])
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| run_cli(&cli, &["--dev-list"]).ok())
         .unwrap_or_default();
-    let mut to_hide = Vec::new();
 
-    if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&dev_list) {
-        for item in items {
-            let inst = item
-                .get("deviceInstancePath")
-                .or_else(|| item.get("instanceId"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            if inst.is_empty() {
-                continue;
-            }
-            let friendly = item
-                .get("friendlyName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_ascii_uppercase();
-            let is_gaming = item
-                .get("gamingDevice")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let upper = inst.to_ascii_uppercase();
-            let is_vigem = upper.contains("VID_045E&PID_028E")
-                || upper.contains("VIGEM")
-                || friendly.contains("VIGEM")
-                || friendly.contains("XBOX 360 CONTROLLER FOR WINDOWS");
-            let is_target = is_gaming
-                || upper.contains("IG_")
-                || upper.contains("VID_04B4")
-                || upper.contains("VID_37D7")
-                || upper.contains("VID_2F24")
-                || upper.contains("XUSB")
-                || friendly.contains("FLYDIGI")
-                || friendly.contains("VADER");
-
-            if !is_vigem && is_target {
-                if run_cli(&cli, &["--dev-hide", inst]).is_ok() {
-                    to_hide.push(inst.to_string());
-                }
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&dev_json) {
+        collect_instance_paths_from_json(&val, "", &mut candidates);
+    } else {
+        for line in dev_json.lines() {
+            let trimmed = line.trim().trim_matches('"');
+            if !trimmed.is_empty() && !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+                candidates.push((trimmed.to_string(), String::new()));
             }
         }
-    } else {
-        for line in dev_list.lines() {
-            let trimmed = line.trim().trim_matches('"');
-            if trimmed.is_empty() || trimmed.starts_with('{') || trimmed.starts_with('[') {
-                continue;
-            }
-            let upper = trimmed.to_ascii_uppercase();
-            let is_vigem = upper.contains("VID_045E&PID_028E") || upper.contains("VIGEM");
-            let is_xinput_or_gamepad = upper.contains("IG_")
-                || upper.contains("VID_04B4")
-                || upper.contains("VID_37D7")
-                || upper.contains("VID_2F24");
-            if !is_vigem && is_xinput_or_gamepad {
-                if run_cli(&cli, &["--dev-hide", trimmed]).is_ok() {
-                    to_hide.push(trimmed.to_string());
-                }
+    }
+
+    let mut to_hide = Vec::new();
+    for (inst, friendly) in candidates {
+        let upper_inst = inst.to_ascii_uppercase();
+        let upper_name = friendly.to_ascii_uppercase();
+
+        let is_vigem = upper_inst.contains("VID_045E&PID_028E")
+            || upper_inst.contains("VIGEM")
+            || upper_inst.contains("ROOT\\")
+            || upper_name.contains("VIGEM")
+            || upper_name.contains("XBOX 360 CONTROLLER FOR WINDOWS");
+
+        if !is_vigem && !to_hide.contains(&inst) {
+            if run_cli(&cli, &["--dev-hide", &inst]).is_ok() {
+                to_hide.push(inst);
             }
         }
     }
