@@ -166,6 +166,11 @@ fn check_hidhide_status() -> bool {
     hidhide::locate_hidhide_cli().is_some()
 }
 
+#[tauri::command]
+fn get_hidhide_diagnostics() -> String {
+    hidhide::get_diagnostics()
+}
+
 fn remove_hidhide_desktop_shortcuts() {
     let dirs = [
         std::env::var_os("PUBLIC").map(|p| std::path::PathBuf::from(p).join("Desktop")),
@@ -474,6 +479,7 @@ pub fn run() {
             set_activation_input,
             set_activation_mode,
             check_hidhide_status,
+            get_hidhide_diagnostics,
             install_hidhide,
             install_vigem,
         ])

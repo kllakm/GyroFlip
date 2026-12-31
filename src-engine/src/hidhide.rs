@@ -19,6 +19,8 @@ pub fn locate_hidhide_cli() -> Option<PathBuf> {
     let candidates = [
         r"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe",
         r"C:\Program Files\Nefarius Software Solutions\HidHide\HidHideCLI.exe",
+        r"C:\Program Files\Nefarius Software Solutions e.U.\HidHide\x64\HidHideCLI.exe",
+        r"C:\Program Files\Nefarius Software Solutions e.U.\HidHideCLI\HidHideCLI.exe",
         r"C:\Program Files\Nefarius Software Solutions e.U\HidHide\x64\HidHideCLI.exe",
         r"C:\Program Files\Nefarius Software Solutions e.U\HidHideCLI\HidHideCLI.exe",
         r"C:\Program Files (x86)\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe",
@@ -225,6 +227,27 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
     st.hidden_instances = to_hide.clone();
     st.cloaked = !to_hide.is_empty();
     Ok(to_hide)
+}
+
+pub fn get_diagnostics() -> String {
+    let Some(cli) = locate_hidhide_cli() else {
+        return "HidHideCLI.exe not found in any standard Program Files path or PATH.".to_string();
+    };
+    let cloak = run_cli(&cli, &["--cloak-state"]).unwrap_or_else(|e| e);
+    let dev_list = run_cli(&cli, &["--dev-list"]).unwrap_or_else(|e| e);
+    let dev_gaming = run_cli(&cli, &["--dev-gaming"]).unwrap_or_else(|e| e);
+    let app_list = run_cli(&cli, &["--app-list"]).unwrap_or_else(|e| e);
+    let st = HIDHIDE_STATE.lock();
+    format!(
+        "CLI: {}\nCloaked(internal): {}\nHidden by GyroFlip: {:?}\n\n--cloak-state:\n{}\n--dev-list:\n{}\n--app-list:\n{}\n--dev-gaming:\n{}",
+        cli.display(),
+        st.cloaked,
+        st.hidden_instances,
+        cloak.trim(),
+        dev_list.trim(),
+        app_list.trim(),
+        dev_gaming.trim()
+    )
 }
 
 /// Failsafe restore: turn cloak off and unhide all devices we hid. Safe to call multiple times or from panic/ctrl-c.

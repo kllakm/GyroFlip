@@ -95,6 +95,7 @@ export function App() {
   const [hidhideMsg, setHidhideMsg] = useState<string | null>(null);
   const [installingVigem, setInstallingVigem] = useState<boolean>(false);
   const [vigemMsg, setVigemMsg] = useState<string | null>(null);
+  const [hidhideDiag, setHidhideDiag] = useState<string | null>(null);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const prevButtonsRef = React.useRef<number>(0);
@@ -750,8 +751,19 @@ export function App() {
               <div className="h-px bg-white/5" />
 
               <div>
-                <div className="font-medium text-[#EAECEF] mb-1">
-                  Flydigi Space Station Path (Optional Override)
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-medium text-[#EAECEF]">
+                    Flydigi Space Station Path (Optional Override)
+                  </span>
+                  <button
+                    onClick={async () => {
+                      const d = await invoke<string>('get_hidhide_diagnostics');
+                      setHidhideDiag(d);
+                    }}
+                    className="text-[11px] text-[#298CFF] hover:underline cursor-pointer"
+                  >
+                    Run HidHide Diagnostics
+                  </button>
                 </div>
                 <input
                   type="text"
@@ -760,6 +772,11 @@ export function App() {
                   onChange={(e) => updateConfig({ ...config, space_station_path: e.target.value })}
                   className="w-full px-3 py-1.5 rounded-lg bg-[#121417] border border-white/10 text-xs text-[#EAECEF] placeholder-[#7F8691]/60 focus:outline-none focus:border-[#1E90FF]"
                 />
+                {hidhideDiag && (
+                  <pre className="mt-2 p-2.5 rounded-lg bg-[#121417] border border-white/10 text-[10px] font-mono text-[#EAECEF]/85 max-h-28 overflow-auto whitespace-pre-wrap select-text">
+                    {hidhideDiag}
+                  </pre>
+                )}
               </div>
             </div>
           </div>
