@@ -657,13 +657,31 @@ fn start_uninstall(state: State<'_, SetupState>) {
                 .args(["--cloak-off"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
-            let _ = Command::new(&cli)
-                .args(["--dev-unhide-all"])
+            if let Ok(out) = Command::new(&cli)
+                .args(["--dev-list"])
                 .creation_flags(CREATE_NO_WINDOW)
-                .status();
+                .output()
+            {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some(rest) = line.trim().strip_prefix("--dev-hide ") {
+                        let inst = rest.trim().trim_matches('"');
+                        if !inst.is_empty() {
+                            let _ = Command::new(&cli)
+                                .args(["--dev-unhide", inst])
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .status();
+                        }
+                    }
+                }
+            }
             let app_exe = install_dir.join("GyroFlip.exe");
+            let svc_exe = install_dir.join("GyroFlipService.exe");
             let _ = Command::new(&cli)
                 .args(["--app-unreg", &app_exe.to_string_lossy()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            let _ = Command::new(&cli)
+                .args(["--app-unreg", &svc_exe.to_string_lossy()])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
