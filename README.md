@@ -1,4 +1,8 @@
-# GyroFlip
+<p align="center">
+  <img src="docs/gyroflip-logo.png" width="96" alt="GyroFlip Logo" />
+</p>
+
+<h1 align="center">GyroFlip</h1>
 
 A lightweight Windows desktop and system-tray utility for the **Flydigi Vader 5 Pro** that inverts **only** the gyro Y-axis while keeping the physical right thumbstick Y-axis completely un-inverted.
 
