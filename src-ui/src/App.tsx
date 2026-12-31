@@ -326,8 +326,11 @@ export function App() {
         data-tauri-drag-region
         className="h-9 px-4 flex items-center justify-between shrink-0"
       >
-        <div className="flex items-center gap-2.5 pointer-events-none">
-          <div className="w-2 h-2 rounded-full bg-[#1E90FF] shadow-[0_0_8px_#1E90FF]" />
+        <div className="flex items-center gap-2 pointer-events-none">
+          <svg viewBox="-26 -20 52 44" className="w-4 h-4">
+            <path d="M -22 -16 L -4 -6 L -6 18 L -11 10 L -10 -2 L -19 -8 Z" fill="#298CFF" />
+            <path d="M 22 -16 L 4 -6 L 6 18 L 11 10 L 10 -2 L 19 -8 Z" fill="#1E90FF" />
+          </svg>
           <span className="text-xs font-semibold tracking-wider uppercase text-[#EAECEF]">
             GyroFlip
           </span>

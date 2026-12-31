@@ -114,29 +114,19 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
             opacity="0.92"
           />
 
-          {/* Center Xbox / Home Button & Flydigi Wordmark */}
-          <circle cx="175" cy="52" r="11" fill="#1C1F25" stroke="#4D5461" strokeWidth="1.2" />
-          <path
-            d="M 170 48 L 180 56 M 180 48 L 170 56"
-            stroke="#EAECEF"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            opacity="0.85"
-          />
-          <circle cx="152" cy="70" r="4.5" fill="#1A1D23" stroke="#3F4550" strokeWidth="1" />
-          <circle cx="198" cy="70" r="4.5" fill="#1A1D23" stroke="#3F4550" strokeWidth="1" />
-          <polygon points="175,66 170,74 180,74" fill="#1A1D23" stroke="#3F4550" strokeWidth="1" />
-          <text
-            x="175"
-            y="144"
-            textAnchor="middle"
-            fill="#8E96A3"
-            fontSize="8.5"
-            letterSpacing="3.5"
-            fontWeight="600"
-          >
-            FLYDIGI
-          </text>
+          {/* Center GyroFlip Emblem (replaces Guide/Start/Select & brand text) */}
+          <g transform="translate(175, 68) scale(0.95)" filter="url(#blueGlow)">
+            <path
+              d="M -22 -16 L -4 -6 L -6 18 L -11 10 L -10 -2 L -19 -8 Z
+                 M -15 -2 L -11 2 L -11 8 L -15 4 Z"
+              fill="#298CFF"
+            />
+            <path
+              d="M 22 -16 L 4 -6 L 6 18 L 11 10 L 10 -2 L 19 -8 Z
+                 M 15 -2 L 11 2 L 11 8 L 15 4 Z"
+              fill="#1E90FF"
+            />
+          </g>
 
           {/* Left Thumbstick (with knurled silver ring) */}
           <circle cx="82" cy="86" r="22" fill="#1A1D22" stroke="#7A828F" strokeWidth="2.4" strokeDasharray="3 1.5" />

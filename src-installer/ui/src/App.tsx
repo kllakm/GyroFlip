@@ -96,7 +96,10 @@ export function App() {
       {/* Frameless Titlebar */}
       <div data-tauri-drag-region className="h-9 px-4 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 pointer-events-none">
-          <div className="w-2 h-2 rounded-full bg-[#1E90FF] shadow-[0_0_8px_#1E90FF]" />
+          <svg viewBox="-26 -20 52 44" className="w-3.5 h-3.5">
+            <path d="M -22 -16 L -4 -6 L -6 18 L -11 10 L -10 -2 L -19 -8 Z" fill="#298CFF" />
+            <path d="M 22 -16 L 4 -6 L 6 18 L 11 10 L 10 -2 L 19 -8 Z" fill="#1E90FF" />
+          </svg>
           <span className="text-[11px] font-semibold tracking-wider uppercase text-[#7F8691]">
             {info?.is_uninstall_mode ? 'GyroFlip Uninstaller' : 'GyroFlip Setup'}
           </span>
@@ -118,11 +121,23 @@ export function App() {
         </div>
       </div>
 
-      {/* Centered Header */}
-      <div className="text-center pt-1 pb-3 shrink-0">
-        <h1 className="text-xl font-semibold tracking-wide text-[#EAECEF]">GyroFlip</h1>
-        <div className="w-12 h-0.5 bg-[#1E90FF] mx-auto mt-1.5 rounded-full shadow-[0_0_10px_#1E90FF]" />
-        <p className="text-xs text-[#7F8691] mt-2">
+      {/* Centered Header with GyroFlip Logo */}
+      <div className="text-center pt-1 pb-2 shrink-0 flex flex-col items-center">
+        <div className="w-10 h-10 rounded-xl bg-[#16191E] border border-white/10 flex items-center justify-center mb-1.5 shadow-[0_4px_16px_rgba(30,144,255,0.2)]">
+          <svg viewBox="-26 -20 52 44" className="w-6 h-6">
+            <path
+              d="M -22 -16 L -4 -6 L -6 18 L -11 10 L -10 -2 L -19 -8 Z M -15 -2 L -11 2 L -11 8 L -15 4 Z"
+              fill="#298CFF"
+            />
+            <path
+              d="M 22 -16 L 4 -6 L 6 18 L 11 10 L 10 -2 L 19 -8 Z M 15 -2 L 11 2 L 11 8 L 15 4 Z"
+              fill="#1E90FF"
+            />
+          </svg>
+        </div>
+        <h1 className="text-lg font-semibold tracking-wide text-[#EAECEF]">GyroFlip</h1>
+        <div className="w-10 h-0.5 bg-[#1E90FF] mx-auto mt-1 rounded-full shadow-[0_0_10px_#1E90FF]" />
+        <p className="text-xs text-[#7F8691] mt-1.5">
           {info?.is_uninstall_mode
             ? 'Remove GyroFlip and restore default controller configuration'
             : 'Independent Gyro Y-Axis Inverter for Flydigi Vader 5 Pro'}

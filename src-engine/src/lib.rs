@@ -126,6 +126,25 @@ fn check_hidhide_status() -> bool {
     hidhide::locate_hidhide_cli().is_some()
 }
 
+fn remove_hidhide_desktop_shortcuts() {
+    let dirs = [
+        std::env::var_os("PUBLIC").map(|p| std::path::PathBuf::from(p).join("Desktop")),
+        std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Desktop")),
+    ];
+    for dir in dirs.into_iter().flatten() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.to_ascii_lowercase().contains("hidhide") && name.to_ascii_lowercase().ends_with(".lnk") {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
     if hidhide::locate_hidhide_cli().is_some() {
@@ -204,6 +223,7 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
         }
 
         let _ = std::fs::remove_file(&temp_exe);
+        remove_hidhide_desktop_shortcuts();
         let installed = hidhide::locate_hidhide_cli().is_some();
         if installed && auto_cloak {
             let _ = hidhide::engage_cloak(&hint);
@@ -367,33 +387,8 @@ fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) 
 }
 
 fn build_tray_icon() -> Image<'static> {
-    // 32x32 procedural electric-blue & charcoal icon RGBA
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
-            let r = (dx * dx + dy * dy).sqrt();
-            if r <= 14.5 {
-                if r >= 11.0 || ((dx.abs() < 2.2 || dy.abs() < 2.2) && r < 8.5) {
-                    // Electric blue #1E90FF
-                    rgba[idx] = 0x1E;
-                    rgba[idx + 1] = 0x90;
-                    rgba[idx + 2] = 0xFF;
-                    rgba[idx + 3] = 255;
-                } else {
-                    // Charcoal #1B1E23
-                    rgba[idx] = 0x1B;
-                    rgba[idx + 1] = 0x1E;
-                    rgba[idx + 2] = 0x23;
-                    rgba[idx + 3] = 255;
-                }
-            }
-        }
-    }
-    Image::new_owned(rgba, size as u32, size as u32)
+    Image::from_bytes(include_bytes!("../icons/tray.png"))
+        .expect("Failed to decode embedded tray.png")
 }
 
 pub fn run() {

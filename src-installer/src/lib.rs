@@ -224,6 +224,27 @@ fn create_start_menu_shortcut(app_exe: &Path) {
         .status();
 }
 
+fn remove_hidhide_desktop_shortcuts() {
+    let dirs = [
+        std::env::var_os("PUBLIC").map(|p| PathBuf::from(p).join("Desktop")),
+        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Desktop")),
+    ];
+    for dir in dirs.into_iter().flatten() {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.to_ascii_lowercase().contains("hidhide")
+                        && name.to_ascii_lowercase().ends_with(".lnk")
+                    {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn start_install(
     state: State<'_, SetupState>,
@@ -330,6 +351,7 @@ fn start_install(
             match status {
                 Ok(s) if s.success() || s.code() == Some(3010) => {
                     record.hidhide_installed_by_gyroflip = true;
+                    remove_hidhide_desktop_shortcuts();
                 }
                 Ok(s) => {
                     fail(format!("HidHide installer exited with code {:?}", s.code()));
