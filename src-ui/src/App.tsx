@@ -41,6 +41,7 @@ const DEFAULT_CONFIG: AppConfig = {
   start_with_windows: false,
   start_minimized: false,
   auto_hidhide: true,
+  gyro_flick_boost: false,
   space_station_path: '',
   calibration: {
     calibrated: false,
@@ -70,6 +71,7 @@ const DEFAULT_TELEMETRY: EngineTelemetry = {
   raw_stick_y: 0,
   gyro_y: 0,
   output_ry: 0,
+  buttons_mask: 0,
   poll_hz: 0,
   status_text: 'Initializing...',
   error_text: null,
@@ -92,6 +94,8 @@ export function App() {
   const [installingVigem, setInstallingVigem] = useState<boolean>(false);
   const [vigemMsg, setVigemMsg] = useState<string | null>(null);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
+  const [wizardOpen, setWizardOpen] = useState<boolean>(false);
+  const prevButtonsRef = React.useRef<number>(0);
 
   const appWindow = getCurrentWindow();
 
@@ -107,11 +111,37 @@ export function App() {
     });
     const unlistenCal = listen('gyroflip://open_calibration', () => {
       setActiveTab('calibration');
+      setWizardOpen(true);
     });
 
     const timer = setInterval(() => {
-      invoke<EngineTelemetry>('get_telemetry').then(setTelemetry).catch(() => {});
-      if (activeTab === 'calibration') {
+      invoke<EngineTelemetry>('get_telemetry')
+        .then((tel) => {
+          setTelemetry(tel);
+          if (wizardOpen) {
+            const prev = prevButtonsRef.current;
+            const curr = tel.buttons_mask;
+            const aPressed = (curr & 0x1000) !== 0 && (prev & 0x1000) === 0;
+            const bPressed = (curr & 0x2000) !== 0 && (prev & 0x2000) === 0;
+            prevButtonsRef.current = curr;
+
+            if (bPressed) {
+              setWizardOpen(false);
+            } else if (aPressed) {
+              if (calStatus.stage === 'idle' || calStatus.stage === 'failed') {
+                invoke('start_calibration_center');
+              } else if (calStatus.stage === 'waiting_for_up') {
+                invoke('start_calibration_up');
+              } else if (calStatus.stage === 'completed') {
+                setWizardOpen(false);
+              }
+            }
+          } else {
+            prevButtonsRef.current = tel.buttons_mask;
+          }
+        })
+        .catch(() => {});
+      if (activeTab === 'calibration' || wizardOpen) {
         invoke<CalibrationStatus>('get_calibration_status')
           .then((st) => {
             setCalStatus(st);
@@ -129,7 +159,7 @@ export function App() {
       unlistenCfg.then((f) => f());
       unlistenCal.then((f) => f());
     };
-  }, [activeTab]);
+  }, [activeTab, wizardOpen, calStatus.stage]);
 
   const updateConfig = async (next: AppConfig) => {
     setConfig(next);
@@ -435,14 +465,14 @@ export function App() {
 
         {activeTab === 'calibration' && (
           <div className="w-full max-w-lg pl-16 flex flex-col gap-4">
-            <div className="pill-surface rounded-2xl p-5">
-              <div className="flex items-center justify-between mb-3">
+            <div className="pill-surface rounded-2xl p-6 flex flex-col gap-4">
+              <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-[#EAECEF]">
-                    Raw Stick HID Calibration Wizard
+                    Raw Stick HID Calibration
                   </h2>
                   <p className="text-xs text-[#7F8691] mt-0.5">
-                    Auto-detects Vader 5 Pro&apos;s vendor HID offset for physical right stick Y.
+                    1-click guided wizard to auto-detect your Vader 5 Pro&apos;s physical right stick Y-axis.
                   </p>
                 </div>
                 {config.calibration.calibrated ? (
@@ -456,37 +486,21 @@ export function App() {
                 )}
               </div>
 
-              <div className="bg-[#121417]/80 rounded-xl p-3.5 border border-white/5 mb-4">
-                <div className="flex items-center justify-between text-xs mb-2">
-                  <span className="text-[#EAECEF]">{calStatus.message}</span>
-                  {(calStatus.stage === 'sampling_center' || calStatus.stage === 'sampling_up') && (
-                    <Loader2 className="w-3.5 h-3.5 text-[#1E90FF] animate-spin" />
-                  )}
-                </div>
-                <div className="h-1.5 w-full bg-[#2A2E35] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#1E90FF] transition-all duration-100"
-                    style={{ width: `${Math.round(calStatus.progress * 100)}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => invoke('start_calibration_center')}
-                  disabled={calStatus.stage === 'sampling_center' || calStatus.stage === 'sampling_up'}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#2A2E35] hover:bg-[#343942] disabled:opacity-50 text-xs font-medium text-[#EAECEF] border border-white/10 transition-colors cursor-pointer"
-                >
-                  1. Center Stick &amp; Sample
-                </button>
-                <button
-                  onClick={() => invoke('start_calibration_up')}
-                  disabled={calStatus.stage !== 'waiting_for_up'}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] disabled:bg-[#2A2E35] disabled:text-[#7F8691] text-xs font-semibold text-white transition-colors cursor-pointer"
-                >
-                  2. Push Straight Up &amp; Capture
-                </button>
-              </div>
+              <button
+                onClick={() => {
+                  setCalStatus({
+                    stage: 'idle',
+                    progress: 0,
+                    message: 'Leave the right stick centered, then press A or click Continue.',
+                    candidate_count: 0,
+                    result: null,
+                  });
+                  setWizardOpen(true);
+                }}
+                className="w-full py-3 px-5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.28)] transition-all cursor-pointer"
+              >
+                {config.calibration.calibrated ? 'Recalibrate Right Stick' : 'Start Guided Calibration'}
+              </button>
             </div>
 
             {config.calibration.calibrated && (
@@ -626,6 +640,23 @@ export function App() {
 
               <label className="flex items-center justify-between cursor-pointer">
                 <div>
+                  <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Flick Boost</div>
+                  <div className="text-[#7F8691] text-[11px]">
+                    Accelerates fast gyro flicks for quick 180° turns while keeping slow micro-aim precise
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.gyro_flick_boost}
+                  onChange={(e) => updateConfig({ ...config, gyro_flick_boost: e.target.checked })}
+                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
+                />
+              </label>
+
+              <div className="h-px bg-white/5" />
+
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
                   <div className="font-medium text-[#EAECEF]">Start with Windows</div>
                   <div className="text-[#7F8691] text-[11px]">Launch minimized to system tray on login</div>
                 </div>
@@ -684,6 +715,119 @@ export function App() {
           </div>
         )}
       </div>
+
+      {/* Full-App-View Guided Calibration Wizard Overlay */}
+      {wizardOpen && (
+        <div className="absolute inset-0 z-50 gyroflip-bg flex flex-col items-center justify-center p-10">
+          <div className="w-full max-w-md pill-surface rounded-2xl p-7 flex flex-col items-center text-center gap-5 shadow-2xl">
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#298CFF] font-semibold">
+              <span>Guided Stick Calibration</span>
+            </div>
+
+            {/* Step Indicator */}
+            <div className="flex items-center gap-3 text-xs">
+              <span className={calStatus.stage === 'idle' || calStatus.stage === 'sampling_center' ? 'text-[#298CFF] font-semibold' : 'text-[#7F8691]'}>
+                1. Center
+              </span>
+              <span className="text-[#7F8691]/40">•</span>
+              <span className={calStatus.stage === 'waiting_for_up' || calStatus.stage === 'sampling_up' ? 'text-[#298CFF] font-semibold' : 'text-[#7F8691]'}>
+                2. Hold Up
+              </span>
+              <span className="text-[#7F8691]/40">•</span>
+              <span className={calStatus.stage === 'completed' ? 'text-[#298CFF] font-semibold' : 'text-[#7F8691]'}>
+                3. Done
+              </span>
+            </div>
+
+            {/* Visual Stick Hint */}
+            <svg viewBox="0 0 96 96" className="w-24 h-24">
+              <circle cx="48" cy="48" r="40" fill="#121417" stroke="rgba(255,255,255,0.1)" strokeWidth="1.2" />
+              <line x1="12" y1="48" x2="84" y2="48" stroke="rgba(255,255,255,0.08)" />
+              <line x1="48" y1="12" x2="48" y2="84" stroke="rgba(255,255,255,0.08)" />
+              {calStatus.stage === 'waiting_for_up' || calStatus.stage === 'sampling_up' ? (
+                <>
+                  <line x1="48" y1="48" x2="48" y2="16" stroke="#1E90FF" strokeWidth="2" />
+                  <circle cx="48" cy="16" r="7" fill="#1E90FF" />
+                </>
+              ) : (
+                <circle
+                  cx="48"
+                  cy="48"
+                  r="7"
+                  fill={calStatus.stage === 'completed' ? '#34D399' : '#EAECEF'}
+                />
+              )}
+            </svg>
+
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold text-[#EAECEF]">
+                {calStatus.stage === 'idle' && 'Keep Right Stick Centered'}
+                {calStatus.stage === 'sampling_center' && 'Sampling Center Position...'}
+                {calStatus.stage === 'waiting_for_up' && 'Hold Right Stick Straight Up'}
+                {calStatus.stage === 'sampling_up' && 'Capturing Up Position...'}
+                {calStatus.stage === 'completed' && 'Calibration Complete'}
+                {calStatus.stage === 'failed' && 'Calibration Failed'}
+              </h3>
+              <p className="text-xs text-[#7F8691] leading-relaxed">
+                {calStatus.stage === 'idle' &&
+                  'Do not touch the right thumbstick. Press A on your controller or click Continue.'}
+                {calStatus.stage === 'waiting_for_up' &&
+                  'Push and HOLD the right thumbstick straight up, then press A on your controller or click Capture Up.'}
+                {(calStatus.stage === 'sampling_center' ||
+                  calStatus.stage === 'sampling_up' ||
+                  calStatus.stage === 'completed' ||
+                  calStatus.stage === 'failed') &&
+                  calStatus.message}
+              </p>
+            </div>
+
+            {(calStatus.stage === 'sampling_center' || calStatus.stage === 'sampling_up') && (
+              <div className="w-full h-1.5 bg-[#121417] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#1E90FF] transition-all duration-100"
+                  style={{ width: `${Math.round(calStatus.progress * 100)}%` }}
+                />
+              </div>
+            )}
+
+            <div className="w-full flex items-center gap-3 pt-1">
+              <button
+                onClick={() => setWizardOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-[#2A2E35] hover:bg-[#343942] text-xs font-medium text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer"
+              >
+                Cancel (B)
+              </button>
+
+              {(calStatus.stage === 'idle' || calStatus.stage === 'failed') && (
+                <button
+                  onClick={() => invoke('start_calibration_center')}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  {calStatus.stage === 'failed' ? 'Retry (A)' : 'Continue (A)'}
+                </button>
+              )}
+
+              {calStatus.stage === 'waiting_for_up' && (
+                <button
+                  onClick={() => invoke('start_calibration_up')}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  Capture Up (A)
+                </button>
+              )}
+
+              {calStatus.stage === 'completed' && (
+                <button
+                  onClick={() => setWizardOpen(false)}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  Finish (A)
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Action Bar & Status Footer */}
       <div className="px-6 pb-4 pt-1 flex items-center justify-between shrink-0">

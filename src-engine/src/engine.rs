@@ -28,6 +28,7 @@ pub struct EngineTelemetry {
     pub raw_stick_y: i16,
     pub gyro_y: i32,
     pub output_ry: i16,
+    pub buttons_mask: u16,
     pub poll_hz: u32,
     pub status_text: String,
     pub error_text: Option<String>,
@@ -104,6 +105,19 @@ impl Drop for TimerPeriodGuard {
             timeEndPeriod(1);
         }
     }
+}
+
+/// Smooth mouse-like acceleration curve: preserves 1.0x precision for slow micro-aim
+/// (|v| <= 3500) and ramps up to ~2.4x on fast flicks for snappy 180-degree turns.
+fn apply_flick_boost(val: i32) -> i32 {
+    let abs = val.abs() as f64;
+    if abs <= 3500.0 {
+        return val;
+    }
+    let norm = ((abs - 3500.0) / 29267.0).min(1.0);
+    let gain = 1.0 + 1.45 * norm.powf(1.35);
+    let boosted = (val as f64 * gain).round() as i32;
+    boosted.clamp(-32768, 32767)
 }
 
 fn run_engine_loop(
@@ -212,13 +226,16 @@ fn run_engine_loop(
         let mut connected_physical = false;
         let mut combined_rx: i16 = 0;
         let mut combined_ry: i16 = 0;
+        let mut output_rx: i16 = 0;
         let mut output_ry: i16 = 0;
         let mut gyro_y: i32 = 0;
+        let mut buttons_mask: u16 = 0;
         let mut activation_active = false;
 
         if let Some(slot) = phys_slot {
             if let Some(gp) = xinput.read_slot(slot) {
                 connected_physical = true;
+                buttons_mask = gp.wButtons.0;
                 combined_rx = gp.sThumbRX;
                 combined_ry = gp.sThumbRY;
 
@@ -240,14 +257,26 @@ fn run_engine_loop(
                 let raw_i32 = last_raw_stick_y as i32;
                 gyro_y = comb_i32 - raw_i32;
 
+                let effective_gyro_y = if cfg.enabled && cfg.gyro_flick_boost && activation_active {
+                    apply_flick_boost(gyro_y)
+                } else {
+                    gyro_y
+                };
+
+                output_rx = if cfg.enabled && cfg.gyro_flick_boost && activation_active {
+                    apply_flick_boost(combined_rx as i32) as i16
+                } else {
+                    combined_rx
+                };
+
                 if cfg.enabled && activation_active && cfg.calibration.calibrated {
-                    output_ry = (raw_i32 - gyro_y).clamp(-32768, 32767) as i16;
+                    output_ry = (raw_i32 - effective_gyro_y).clamp(-32768, 32767) as i16;
                 } else {
                     output_ry = combined_ry;
                 }
 
                 if let Some(v) = vigem.as_mut() {
-                    let _ = v.update(&gp, output_ry);
+                    let _ = v.update(&gp, output_rx, output_ry);
                 }
             }
         } else {
@@ -284,6 +313,7 @@ fn run_engine_loop(
             t.raw_stick_y = last_raw_stick_y;
             t.gyro_y = gyro_y;
             t.output_ry = output_ry;
+            t.buttons_mask = buttons_mask;
             t.poll_hz = current_hz;
             t.status_text = status_text;
         } else if loop_count % 16 == 0 {
@@ -298,6 +328,7 @@ fn run_engine_loop(
             t.raw_stick_y = last_raw_stick_y;
             t.gyro_y = gyro_y;
             t.output_ry = output_ry;
+            t.buttons_mask = buttons_mask;
         }
 
         // Maintain ~1000 Hz pacing

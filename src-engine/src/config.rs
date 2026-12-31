@@ -85,6 +85,8 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     pub start_minimized: bool,
     pub auto_hidhide: bool,
+    #[serde(default)]
+    pub gyro_flick_boost: bool,
     pub space_station_path: String,
     pub calibration: HidCalibration,
 }
@@ -99,6 +101,7 @@ impl Default for AppConfig {
             start_with_windows: false,
             start_minimized: false,
             auto_hidhide: true,
+            gyro_flick_boost: false,
             space_station_path: String::new(),
             calibration: HidCalibration::default(),
         }

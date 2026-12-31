@@ -36,6 +36,7 @@ export interface AppConfig {
   start_with_windows: boolean;
   start_minimized: boolean;
   auto_hidhide: boolean;
+  gyro_flick_boost: boolean;
   space_station_path: string;
   calibration: HidCalibration;
 }
@@ -52,6 +53,7 @@ export interface EngineTelemetry {
   raw_stick_y: number;
   gyro_y: number;
   output_ry: number;
+  buttons_mask: number;
   poll_hz: number;
   status_text: string;
   error_text: string | null;

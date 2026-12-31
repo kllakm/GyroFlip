@@ -19,14 +19,14 @@ impl VigemFeeder {
         Ok(Self { target })
     }
 
-    pub fn update(&mut self, gp: &XINPUT_GAMEPAD, output_ry: i16) -> Result<(), String> {
+    pub fn update(&mut self, gp: &XINPUT_GAMEPAD, output_rx: i16, output_ry: i16) -> Result<(), String> {
         let report = XGamepad {
             buttons: XButtons { raw: gp.wButtons.0 },
             left_trigger: gp.bLeftTrigger,
             right_trigger: gp.bRightTrigger,
             thumb_lx: gp.sThumbLX,
             thumb_ly: gp.sThumbLY,
-            thumb_rx: gp.sThumbRX,
+            thumb_rx: output_rx,
             thumb_ry: output_ry,
         };
         self.target
