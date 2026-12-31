@@ -92,7 +92,7 @@ export function App() {
   const stepIndex = STEPS.findIndex((s) => s.id === progress.step);
 
   return (
-    <div className="setup-bg w-full h-full rounded-xl border border-white/[0.08] flex flex-col overflow-hidden">
+    <div className="setup-bg w-full h-full flex flex-col overflow-hidden">
       {/* Frameless Titlebar */}
       <div data-tauri-drag-region className="h-9 px-4 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 pointer-events-none">
@@ -100,6 +100,7 @@ export function App() {
           <span className="text-[11px] font-semibold tracking-wider uppercase text-[#7F8691]">
             {info?.is_uninstall_mode ? 'GyroFlip Uninstaller' : 'GyroFlip Setup'}
           </span>
+          <span className="text-[10px] text-[#7F8691]/70">v0.1.0</span>
         </div>
         <div className="flex items-center gap-1">
           <button

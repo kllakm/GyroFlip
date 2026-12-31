@@ -219,7 +219,7 @@ export function App() {
           <span className="text-xs font-semibold tracking-wider uppercase text-[#EAECEF]">
             GyroFlip
           </span>
-          <span className="text-[11px] text-[#7F8691]">Vader 5 Pro</span>
+          <span className="text-[11px] text-[#7F8691]">v0.1.0 • Vader 5 Pro</span>
         </div>
 
         <div className="flex items-center gap-1">

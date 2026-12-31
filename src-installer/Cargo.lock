@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "gyroflip-setup"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "parking_lot",
  "serde",

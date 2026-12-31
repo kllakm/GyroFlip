@@ -1,6 +1,6 @@
 [package]
 name = "gyroflip-setup"
-version = "1.0.0"
+version = "0.1.0"
 description = "GyroFlip Dark-Mode One-Click Installer & Uninstaller"
 authors = ["GyroFlip"]
 edition = "2021"

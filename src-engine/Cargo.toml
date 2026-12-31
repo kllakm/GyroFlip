@@ -1,6 +1,6 @@
 [package]
 name = "gyroflip"
-version = "1.0.0"
+version = "0.1.0"
 description = "Independent gyro Y-axis inverter for Flydigi Vader 5 Pro"
 authors = ["GyroFlip"]
 edition = "2021"

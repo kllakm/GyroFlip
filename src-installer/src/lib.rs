@@ -184,7 +184,7 @@ fn register_uninstall_entry(install_dir: &Path) {
             let uninst = install_dir.join("GyroFlip-Uninstall.exe");
             let app_exe = install_dir.join("GyroFlip.exe");
             set_reg_sz(hkey, "DisplayName", "GyroFlip");
-            set_reg_sz(hkey, "DisplayVersion", "1.0.0");
+            set_reg_sz(hkey, "DisplayVersion", "0.1.0");
             set_reg_sz(hkey, "Publisher", "GyroFlip");
             set_reg_sz(hkey, "InstallLocation", &install_dir.to_string_lossy());
             set_reg_sz(hkey, "DisplayIcon", &app_exe.to_string_lossy());
