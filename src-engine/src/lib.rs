@@ -97,6 +97,11 @@ fn get_calibration_status(state: State<'_, AppState>) -> CalibrationStatus {
 }
 
 #[tauri::command]
+fn reset_calibration(state: State<'_, AppState>) {
+    *state.engine.calibration.status.lock() = CalibrationStatus::default();
+}
+
+#[tauri::command]
 fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
     let mut cfg = state.engine.config.lock();
     cfg.enabled = !cfg.enabled;
@@ -425,6 +430,7 @@ pub fn run() {
             start_calibration_center,
             start_calibration_up,
             get_calibration_status,
+            reset_calibration,
             toggle_enabled,
             set_activation_input,
             set_activation_mode,
@@ -433,6 +439,11 @@ pub fn run() {
             install_vigem,
         ])
         .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(icon) = Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                    let _ = win.set_icon(icon);
+                }
+            }
             let handle = app.handle().clone();
             spawn_hotkey_and_session_listener(handle.clone(), engine_for_hotkey);
 

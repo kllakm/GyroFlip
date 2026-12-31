@@ -33,6 +33,8 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: 'system', label: 'System', icon: <Settings className="w-4 h-4" /> },
 ];
 
+const ACTIVATION_ORDER: ActivationInput[] = ['lt', 'lb', 'l3', 'm2', 'always', 'm1', 'r3', 'rb', 'rt'];
+
 const DEFAULT_CONFIG: AppConfig = {
   enabled: true,
   activation_mode: 'hold',
@@ -110,6 +112,14 @@ export function App() {
       setConfig(ev.payload);
     });
     const unlistenCal = listen('gyroflip://open_calibration', () => {
+      invoke('reset_calibration').catch(() => {});
+      setCalStatus({
+        stage: 'idle',
+        progress: 0,
+        message: 'Leave the right stick centered, then press A or click Continue.',
+        candidate_count: 0,
+        result: null,
+      });
       setActiveTab('calibration');
       setWizardOpen(true);
     });
@@ -118,13 +128,19 @@ export function App() {
       invoke<EngineTelemetry>('get_telemetry')
         .then((tel) => {
           setTelemetry(tel);
-          if (wizardOpen) {
-            const prev = prevButtonsRef.current;
-            const curr = tel.buttons_mask;
-            const aPressed = (curr & 0x1000) !== 0 && (prev & 0x1000) === 0;
-            const bPressed = (curr & 0x2000) !== 0 && (prev & 0x2000) === 0;
-            prevButtonsRef.current = curr;
+          const prev = prevButtonsRef.current;
+          const curr = tel.buttons_mask;
+          prevButtonsRef.current = curr;
 
+          const rising = (mask: number) => (curr & mask) !== 0 && (prev & mask) === 0;
+          const aPressed = rising(0x1000);
+          const bPressed = rising(0x2000);
+          const lbPressed = rising(0x0100);
+          const rbPressed = rising(0x0200);
+          const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
+          const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
+
+          if (wizardOpen) {
             if (bPressed) {
               setWizardOpen(false);
             } else if (aPressed) {
@@ -137,7 +153,27 @@ export function App() {
               }
             }
           } else {
-            prevButtonsRef.current = tel.buttons_mask;
+            if (lbPressed) {
+              setActiveTab((t) => {
+                const idx = TABS.findIndex((x) => x.id === t);
+                return TABS[(idx - 1 + TABS.length) % TABS.length].id;
+              });
+            } else if (rbPressed) {
+              setActiveTab((t) => {
+                const idx = TABS.findIndex((x) => x.id === t);
+                return TABS[(idx + 1) % TABS.length].id;
+              });
+            } else if (bPressed) {
+              appWindow.hide();
+            } else if (activeTab === 'activation' && (dpadPrev || dpadNext)) {
+              setConfig((c) => {
+                const idx = ACTIVATION_ORDER.indexOf(c.activation_input);
+                const dir = dpadNext ? 1 : -1;
+                const next = ACTIVATION_ORDER[(idx + dir + ACTIVATION_ORDER.length) % ACTIVATION_ORDER.length];
+                invoke<AppConfig>('set_activation_input', { input: next }).catch(() => {});
+                return { ...c, activation_input: next };
+              });
+            }
           }
         })
         .catch(() => {});
@@ -284,8 +320,8 @@ export function App() {
           <line x1="48" y1="48" x2={cx} y2={cy} stroke={accent} strokeWidth="1.5" opacity="0.65" />
           <circle cx={cx} cy={cy} r="5" fill={accent} />
         </svg>
-        <div className="font-mono text-[10px] text-[#7F8691] mt-1 tabular-nums">
-          Y: <span className="text-[#EAECEF]">{yVal}</span>
+        <div className="font-mono text-[10px] text-[#7F8691] mt-1 tabular-nums whitespace-nowrap">
+          Y: <span className="text-[#EAECEF] inline-block w-12 text-right">{yVal}</span>
         </div>
       </div>
     );
@@ -296,13 +332,17 @@ export function App() {
     const pct = Math.abs(clamped) / 32768 * 50;
     const isPos = clamped >= 0;
     return (
-      <div className="pill-surface rounded-xl px-4 py-3">
-        <div className="flex items-center justify-between mb-1.5">
-          <div>
-            <span className="text-xs font-medium text-[#EAECEF]">{label}</span>
-            {subtitle && <span className="ml-2 text-[11px] text-[#7F8691]">{subtitle}</span>}
+      <div className="pill-surface rounded-xl px-4 py-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="min-w-0 truncate">
+            <span className="text-xs font-medium text-[#EAECEF] whitespace-nowrap">{label}</span>
+            {subtitle && (
+              <span className="ml-1.5 text-[10px] text-[#7F8691] whitespace-nowrap">{subtitle}</span>
+            )}
           </div>
-          <span className="font-mono text-xs text-[#EAECEF] tabular-nums">{value}</span>
+          <span className="font-mono text-xs text-[#EAECEF] tabular-nums w-14 text-right shrink-0">
+            {value}
+          </span>
         </div>
         <div className="relative h-2 bg-[#121417] rounded-full overflow-hidden border border-white/5">
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/20 z-10" />
@@ -490,7 +530,8 @@ export function App() {
               </div>
 
               <button
-                onClick={() => {
+                onClick={async () => {
+                  await invoke('reset_calibration').catch(() => {});
                   setCalStatus({
                     stage: 'idle',
                     progress: 0,

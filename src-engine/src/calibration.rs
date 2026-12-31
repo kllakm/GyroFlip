@@ -207,9 +207,15 @@ impl CalibrationWizard {
                                 .map(|&v| (v as f64 - c_mean).abs())
                                 .sum::<f64>()
                                 / c_vals.len() as f64;
+                            let u_var = u_vals
+                                .iter()
+                                .map(|&v| (v as f64 - u_mean).abs())
+                                .sum::<f64>()
+                                / u_vals.len() as f64;
                             let delta = (u_mean - c_mean).abs();
 
-                            // Must have moved significantly and been stable when centered
+                            // Must have moved significantly, been stable when centered & held up,
+                            // and have a plausible stick-center resting value
                             let is_16bit = matches!(
                                 fmt,
                                 RawSampleFormat::I16Le
@@ -217,8 +223,14 @@ impl CalibrationWizard {
                                     | RawSampleFormat::I16Be
                                     | RawSampleFormat::U16Be
                             );
+                            let center_plausible = match fmt {
+                                RawSampleFormat::I16Le | RawSampleFormat::I16Be => c_mean.abs() < 4500.0,
+                                RawSampleFormat::U16Le | RawSampleFormat::U16Be => (c_mean - 32768.0).abs() < 4500.0,
+                                RawSampleFormat::I8 => c_mean.abs() < 30.0,
+                                RawSampleFormat::U8 => (c_mean - 128.0).abs() < 30.0,
+                            };
                             let min_delta = if is_16bit { 8000.0 } else { 50.0 };
-                            if delta < min_delta || c_var > delta * 0.15 {
+                            if !center_plausible || delta < min_delta || c_var > delta * 0.15 || u_var > delta * 0.25 {
                                 continue;
                             }
 

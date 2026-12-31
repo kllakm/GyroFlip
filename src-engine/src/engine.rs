@@ -151,11 +151,16 @@ fn run_engine_loop(
 
     let mut virtual_slot: Option<u32> = None;
     if vigem.is_some() {
-        std::thread::sleep(Duration::from_millis(120));
-        let slots_after = xinput.connected_slots();
-        for i in 0..4 {
-            if !slots_before[i] && slots_after[i] {
-                virtual_slot = Some(i as u32);
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(50));
+            let slots_after = xinput.connected_slots();
+            for i in 0..4 {
+                if !slots_before[i] && slots_after[i] {
+                    virtual_slot = Some(i as u32);
+                    break;
+                }
+            }
+            if virtual_slot.is_some() {
                 break;
             }
         }

@@ -92,20 +92,66 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
         }
     }
 
-    // List gaming devices; find physical XInput/gamepad instances (excluding ViGEmBus VID_045E&PID_028E)
+    // List gaming devices; HidHideCLI v1.5+ outputs JSON, older versions output plain lines.
     let dev_list = run_cli(&cli, &["--dev-list"]).unwrap_or_default();
     let mut to_hide = Vec::new();
-    for line in dev_list.lines() {
-        let trimmed = line.trim().trim_matches('"');
-        if trimmed.is_empty() {
-            continue;
+
+    if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&dev_list) {
+        for item in items {
+            let inst = item
+                .get("deviceInstancePath")
+                .or_else(|| item.get("instanceId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if inst.is_empty() {
+                continue;
+            }
+            let friendly = item
+                .get("friendlyName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            let is_gaming = item
+                .get("gamingDevice")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let upper = inst.to_ascii_uppercase();
+            let is_vigem = upper.contains("VID_045E&PID_028E")
+                || upper.contains("VIGEM")
+                || friendly.contains("VIGEM")
+                || friendly.contains("XBOX 360 CONTROLLER FOR WINDOWS");
+            let is_target = is_gaming
+                || upper.contains("IG_")
+                || upper.contains("VID_04B4")
+                || upper.contains("VID_37D7")
+                || upper.contains("VID_2F24")
+                || upper.contains("XUSB")
+                || friendly.contains("FLYDIGI")
+                || friendly.contains("VADER");
+
+            if !is_vigem && is_target {
+                if run_cli(&cli, &["--dev-hide", inst]).is_ok() {
+                    to_hide.push(inst.to_string());
+                }
+            }
         }
-        let upper = trimmed.to_ascii_uppercase();
-        let is_vigem = upper.contains("VID_045E&PID_028E") || upper.contains("VIGEM");
-        let is_xinput_or_gamepad = upper.contains("IG_") || upper.contains("VID_04B4") || upper.contains("VID_37D7");
-        if !is_vigem && is_xinput_or_gamepad {
-            if run_cli(&cli, &["--dev-hide", trimmed]).is_ok() {
-                to_hide.push(trimmed.to_string());
+    } else {
+        for line in dev_list.lines() {
+            let trimmed = line.trim().trim_matches('"');
+            if trimmed.is_empty() || trimmed.starts_with('{') || trimmed.starts_with('[') {
+                continue;
+            }
+            let upper = trimmed.to_ascii_uppercase();
+            let is_vigem = upper.contains("VID_045E&PID_028E") || upper.contains("VIGEM");
+            let is_xinput_or_gamepad = upper.contains("IG_")
+                || upper.contains("VID_04B4")
+                || upper.contains("VID_37D7")
+                || upper.contains("VID_2F24");
+            if !is_vigem && is_xinput_or_gamepad {
+                if run_cli(&cli, &["--dev-hide", trimmed]).is_ok() {
+                    to_hide.push(trimmed.to_string());
+                }
             }
         }
     }

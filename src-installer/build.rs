@@ -12,6 +12,8 @@ fn main() {
     println!("cargo:rerun-if-changed=payload/ViGEmBusSetup_x64.msi");
     println!("cargo:rerun-if-changed=payload/HidHide_x64.exe");
     println!("cargo:rerun-if-changed=payload/WebView2Loader.dll");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.png");
 
     if p_app.exists() && p_vigem.exists() && p_hidhide.exists() {
         println!("cargo:rustc-cfg=has_payload");

@@ -5,7 +5,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::{image::Image, Manager, State};
 use windows::core::PCWSTR;
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -658,6 +658,9 @@ pub fn run() {
         .manage(SetupState { progress })
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {
+                if let Ok(icon) = Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                    let _ = win.set_icon(icon);
+                }
                 if let Ok(hwnd) = win.hwnd() {
                     unsafe {
                         let dark: i32 = 1;
