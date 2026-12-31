@@ -240,14 +240,15 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
         }
     }
 
-    // Clean up any leftover non-XInput rules from older builds (e.g. MI_01, MI_03, root USB)
+    // Clean up any leftover root-USB hide rules from older builds
     if let Ok(existing) = run_cli(&cli, &["--dev-list"]) {
         for line in existing.lines() {
             let trimmed = line.trim();
             if let Some(rest) = trimmed.strip_prefix("--dev-hide ") {
                 let inst = rest.trim().trim_matches('"');
                 let upper = inst.to_ascii_uppercase();
-                if !upper.contains("&IG_") && !upper.contains("&MI_00") {
+                let keep = upper.starts_with("HID\\") || upper.contains("&IG_") || upper.contains("&MI_00");
+                if !keep {
                     let _ = run_cli(&cli, &["--dev-unhide", inst]);
                 }
             }
@@ -258,14 +259,16 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
     for (inst, _friendly) in candidates {
         let upper_inst = inst.to_ascii_uppercase();
 
-        // Only hide XInput / Gamepad nodes (IG_, MI_00); keep vendor HID (MI_01, MI_03) and root USB unhidden
-        // so Space Station and GyroFlip's raw stick HID reader stay unblocked.
+        // Hide all physical HID\... nodes (including IG_00, MI_01, MI_03 so Steam Input doesn't show
+        // "Begin Setup" entries) plus USB\...&MI_00 / &IG_ nodes, while keeping root USB\... unhidden.
+        // Whitelisted apps (GyroFlip.exe & Space Station/Service) still have full access.
         let is_vigem_bus = upper_inst.contains("VIGEM")
             || upper_inst.contains("ROOT\\")
             || upper_inst.contains("VID_045E&PID_028E");
-        let is_xinput_node = upper_inst.contains("&IG_") || upper_inst.contains("&MI_00");
+        let is_target_node =
+            upper_inst.starts_with("HID\\") || upper_inst.contains("&IG_") || upper_inst.contains("&MI_00");
 
-        if !is_vigem_bus && is_xinput_node && !to_hide.contains(&inst) {
+        if !is_vigem_bus && is_target_node && !to_hide.contains(&inst) {
             if run_cli(&cli, &["--dev-hide", &inst]).is_ok() {
                 to_hide.push(inst);
             }
