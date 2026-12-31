@@ -190,6 +190,62 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+#[tauri::command]
+async fn install_vigem() -> Result<bool, String> {
+    if crate::vigem::VigemFeeder::connect().is_ok() {
+        return Ok(true);
+    }
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
+        let temp_exe = std::env::temp_dir().join("GyroFlip_ViGEmBus_Setup.exe");
+        let ps_dl = format!(
+            "$rel = Invoke-RestMethod 'https://api.github.com/repos/nefarius/ViGEmBus/releases/latest'; \
+             $asset = $rel.assets | Where-Object {{ $_.name -match '\\.(exe|msi)$' }} | Select-Object -First 1; \
+             if (-not $asset) {{ throw 'ViGEmBus release asset not found' }}; \
+             Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '{}' -UseBasicParsing",
+            temp_exe.display()
+        );
+
+        let dl_out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_dl])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Failed to start PowerShell download: {e}"))?;
+
+        if !dl_out.status.success() || !temp_exe.exists() {
+            let err = String::from_utf8_lossy(&dl_out.stderr);
+            return Err(format!("Failed to download ViGEmBus: {err}"));
+        }
+
+        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = format!("{}\0", temp_exe.display()).encode_utf16().collect();
+        let params: Vec<u16> = "/exenoui /qn /norestart\0".encode_utf16().collect();
+
+        unsafe {
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOCLOSEPROCESS,
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                lpParameters: PCWSTR(params.as_ptr()),
+                nShow: SW_HIDE.0,
+                ..Default::default()
+            };
+            ShellExecuteExW(&mut sei)
+                .map_err(|e| format!("Elevation/launch cancelled or failed: {e}"))?;
+            if !sei.hProcess.is_invalid() {
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+            }
+        }
+
+        let _ = std::fs::remove_file(&temp_exe);
+        Ok(crate::vigem::VigemFeeder::connect().is_ok())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> windows::Win32::Foundation::BOOL {
     hidhide::restore_cloak_failsafe();
     windows::Win32::Foundation::FALSE
@@ -331,6 +387,7 @@ pub fn run() {
             set_activation_mode,
             check_hidhide_status,
             install_hidhide,
+            install_vigem,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

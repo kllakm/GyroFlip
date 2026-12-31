@@ -89,21 +89,7 @@ fn is_uninstall_mode() -> bool {
 }
 
 fn detect_vigem() -> bool {
-    // Check ViGEmBus driver sys or service registry key
-    let sys = Path::new(r"C:\Windows\System32\drivers\ViGEmBus.sys");
-    if sys.exists() {
-        return true;
-    }
-    unsafe {
-        let subkey = to_wide_null(r"SYSTEM\CurrentControlSet\Services\ViGEmBus");
-        let mut hkey = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_ok()
-        {
-            let _ = RegCloseKey(hkey);
-            return true;
-        }
-    }
-    false
+    vigem_client::Client::connect().is_ok()
 }
 
 fn locate_hidhide_cli() -> Option<PathBuf> {

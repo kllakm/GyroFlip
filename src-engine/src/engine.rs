@@ -156,6 +156,7 @@ fn run_engine_loop(
 
     let mut hid_stream: Option<HidStream> = None;
     let mut last_hid_attempt = Instant::now() - Duration::from_secs(10);
+    let mut last_vigem_attempt = Instant::now();
     let mut last_raw_stick_y: i16 = 0;
 
     let mut toggle_latched = false;
@@ -167,6 +168,22 @@ fn run_engine_loop(
     while running.load(Ordering::Relaxed) {
         let tick_start = Instant::now();
         let cfg = config.lock().clone();
+
+        // Retry ViGEmBus connection if unavailable (e.g. just installed)
+        if vigem.is_none() && last_vigem_attempt.elapsed() > Duration::from_secs(3) {
+            last_vigem_attempt = Instant::now();
+            if let Ok(v) = VigemFeeder::connect() {
+                let slots_now = xinput.connected_slots();
+                for i in 0..4 {
+                    if !slots_before[i] && slots_now[i] {
+                        virtual_slot = Some(i as u32);
+                        break;
+                    }
+                }
+                vigem = Some(v);
+                telemetry.lock().error_text = None;
+            }
+        }
 
         // Reconnect HID stream if calibrated and not currently open
         if cfg.calibration.calibrated && hid_stream.is_none() && last_hid_attempt.elapsed() > Duration::from_secs(2) {

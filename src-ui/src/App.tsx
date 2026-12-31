@@ -88,6 +88,8 @@ export function App() {
   const [hidhideAvailable, setHidhideAvailable] = useState<boolean>(true);
   const [installingHidhide, setInstallingHidhide] = useState<boolean>(false);
   const [hidhideMsg, setHidhideMsg] = useState<string | null>(null);
+  const [installingVigem, setInstallingVigem] = useState<boolean>(false);
+  const [vigemMsg, setVigemMsg] = useState<string | null>(null);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
 
   const appWindow = getCurrentWindow();
@@ -191,6 +193,21 @@ export function App() {
       setHidhideMsg(String(e));
     } finally {
       setInstallingHidhide(false);
+    }
+  };
+
+  const handleInstallVigem = async () => {
+    setInstallingVigem(true);
+    setVigemMsg(null);
+    try {
+      const ok = await invoke<boolean>('install_vigem');
+      if (!ok) {
+        setVigemMsg('ViGEmBus installer finished, but driver did not connect.');
+      }
+    } catch (e) {
+      setVigemMsg(String(e));
+    } finally {
+      setInstallingVigem(false);
     }
   };
 
@@ -497,6 +514,9 @@ export function App() {
             {renderAxisBar('Raw Physical Stick Y', telemetry.raw_stick_y, '#EAECEF', 'HID Stream')}
             {renderAxisBar('Isolated Gyro Y', telemetry.gyro_y, '#298CFF', 'Combined - Raw')}
             {renderAxisBar('Virtual Output RY', telemetry.output_ry, '#1E90FF', 'Sent to Game')}
+            {telemetry.error_text && (
+              <div className="text-[11px] text-amber-400 px-2">{telemetry.error_text}</div>
+            )}
           </div>
         )}
 
@@ -530,6 +550,31 @@ export function App() {
                   >
                     {installingHidhide && <Loader2 className="w-3 h-3 animate-spin" />}
                     {installingHidhide ? 'Installing...' : 'Install'}
+                  </button>
+                )}
+              </div>
+
+              <div className="h-px bg-white/5" />
+
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium text-[#EAECEF]">Virtual Controller Driver (ViGEmBus)</div>
+                  <div className="text-[#7F8691] text-[11px]">
+                    {telemetry.vigem_connected
+                      ? 'ViGEmBus connected • virtual Xbox 360 controller active'
+                      : vigemMsg
+                      ? vigemMsg
+                      : telemetry.error_text || 'ViGEmBus not connected • required to output inverted gyro'}
+                  </div>
+                </div>
+                {!telemetry.vigem_connected && (
+                  <button
+                    onClick={handleInstallVigem}
+                    disabled={installingVigem}
+                    className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {installingVigem && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {installingVigem ? 'Installing...' : 'Install'}
                   </button>
                 )}
               </div>
