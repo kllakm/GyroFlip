@@ -19,6 +19,8 @@ pub fn locate_hidhide_cli() -> Option<PathBuf> {
     let candidates = [
         r"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe",
         r"C:\Program Files\Nefarius Software Solutions\HidHide\HidHideCLI.exe",
+        r"C:\Program Files\Nefarius Software Solutions e.U\HidHide\x64\HidHideCLI.exe",
+        r"C:\Program Files\Nefarius Software Solutions e.U\HidHideCLI\HidHideCLI.exe",
         r"C:\Program Files (x86)\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe",
     ];
     for p in candidates {
@@ -92,8 +94,13 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
         }
     }
 
-    // List gaming devices; HidHideCLI v1.5+ outputs JSON, older versions output plain lines.
-    let dev_list = run_cli(&cli, &["--dev-list"]).unwrap_or_default();
+    // List gaming devices; try --dev-gaming first, then --dev-list.
+    // HidHideCLI v1.5+ outputs JSON, older versions output plain lines.
+    let dev_list = run_cli(&cli, &["--dev-gaming"])
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| run_cli(&cli, &["--dev-list"]).ok())
+        .unwrap_or_default();
     let mut to_hide = Vec::new();
 
     if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&dev_list) {

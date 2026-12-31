@@ -29,7 +29,73 @@ fn preload_webview2_loader() {
     }
 }
 
+fn ensure_single_instance() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    let name: Vec<u16> = "Local\\GyroFlipSingleInstanceMutex\0".encode_utf16().collect();
+    unsafe {
+        let _mutex = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let title: Vec<u16> = "GyroFlip\0".encode_utf16().collect();
+            if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
+                if !hwnd.0.is_null() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+            return false;
+        }
+    }
+    true
+}
+
+fn ensure_elevated() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    unsafe {
+        if IsUserAnAdmin().as_bool() {
+            return true;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let w_verb: Vec<u16> = "runas\0".encode_utf16().collect();
+            let w_file: Vec<u16> = format!("{}\0", exe.display()).encode_utf16().collect();
+            let args: String = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+            let w_args: Vec<u16> = format!("{args}\0").encode_utf16().collect();
+            let res = ShellExecuteW(
+                None,
+                PCWSTR(w_verb.as_ptr()),
+                PCWSTR(w_file.as_ptr()),
+                if args.is_empty() {
+                    PCWSTR::null()
+                } else {
+                    PCWSTR(w_args.as_ptr())
+                },
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+            if res.0 as isize > 32 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 fn main() {
+    if !ensure_elevated() {
+        return;
+    }
+    if !ensure_single_instance() {
+        return;
+    }
+
     #[cfg(has_webview2_dll)]
     preload_webview2_loader();
 

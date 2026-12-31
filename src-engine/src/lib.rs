@@ -38,8 +38,30 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const HOTKEY_TOGGLE_ID: i32 = 1;
 
+struct TrayMenuHandles {
+    enabled: CheckMenuItem<tauri::Wry>,
+    always: CheckMenuItem<tauri::Wry>,
+    hold: CheckMenuItem<tauri::Wry>,
+    toggle: CheckMenuItem<tauri::Wry>,
+    autostart: CheckMenuItem<tauri::Wry>,
+}
+
 struct AppState {
     engine: Arc<EngineHandle>,
+    tray: parking_lot::Mutex<Option<TrayMenuHandles>>,
+}
+
+fn sync_tray_menu(state: &AppState, cfg: &AppConfig) {
+    if let Some(tray) = state.tray.lock().as_ref() {
+        let is_always = cfg.activation_input == ActivationInput::Always;
+        let _ = tray.enabled.set_checked(cfg.enabled);
+        let _ = tray.always.set_checked(is_always);
+        let _ = tray.hold.set_enabled(!is_always);
+        let _ = tray.toggle.set_enabled(!is_always);
+        let _ = tray.hold.set_checked(!is_always && cfg.activation_mode == ActivationMode::Hold);
+        let _ = tray.toggle.set_checked(!is_always && cfg.activation_mode == ActivationMode::Toggle);
+        let _ = tray.autostart.set_checked(cfg.start_with_windows);
+    }
 }
 
 #[tauri::command]
@@ -56,6 +78,7 @@ fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<Ap
     }
     save_config(&new_config)?;
     *state.engine.config.lock() = new_config.clone();
+    sync_tray_menu(&state, &new_config);
     Ok(new_config)
 }
 
@@ -68,6 +91,7 @@ fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
     def.start_with_windows = is_start_with_windows_enabled();
     save_config(&def)?;
     *state.engine.config.lock() = def.clone();
+    sync_tray_menu(&state, &def);
     Ok(def)
 }
 
@@ -103,27 +127,38 @@ fn reset_calibration(state: State<'_, AppState>) {
 
 #[tauri::command]
 fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
-    let mut cfg = state.engine.config.lock();
-    cfg.enabled = !cfg.enabled;
-    let enabled = cfg.enabled;
-    save_config(&cfg)?;
-    Ok(enabled)
+    let cfg = {
+        let mut cfg = state.engine.config.lock();
+        cfg.enabled = !cfg.enabled;
+        save_config(&cfg)?;
+        cfg.clone()
+    };
+    sync_tray_menu(&state, &cfg);
+    Ok(cfg.enabled)
 }
 
 #[tauri::command]
 fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
-    let mut cfg = state.engine.config.lock();
-    cfg.activation_input = input;
-    save_config(&cfg)?;
-    Ok(cfg.clone())
+    let cfg = {
+        let mut cfg = state.engine.config.lock();
+        cfg.activation_input = input;
+        save_config(&cfg)?;
+        cfg.clone()
+    };
+    sync_tray_menu(&state, &cfg);
+    Ok(cfg)
 }
 
 #[tauri::command]
 fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
-    let mut cfg = state.engine.config.lock();
-    cfg.activation_mode = mode;
-    save_config(&cfg)?;
-    Ok(cfg.clone())
+    let cfg = {
+        let mut cfg = state.engine.config.lock();
+        cfg.activation_mode = mode;
+        save_config(&cfg)?;
+        cfg.clone()
+    };
+    sync_tray_menu(&state, &cfg);
+    Ok(cfg)
 }
 
 #[tauri::command]
@@ -380,6 +415,9 @@ fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) 
                     let _ = save_config(&cfg);
                     cfg.enabled
                 };
+                if let Some(tray) = app.state::<AppState>().tray.lock().as_ref() {
+                    let _ = tray.enabled.set_checked(enabled);
+                }
                 let _ = app.emit("gyroflip://toggled", enabled);
             }
             let _ = TranslateMessage(&msg);
@@ -421,6 +459,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             engine: engine.clone(),
+            tray: parking_lot::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -522,6 +561,14 @@ pub fn run() {
             let hold_ref = hold_item.clone();
             let toggle_ref = toggle_item.clone();
             let autostart_ref = autostart_item.clone();
+
+            *app.state::<AppState>().tray.lock() = Some(TrayMenuHandles {
+                enabled: enabled_item.clone(),
+                always: always_item.clone(),
+                hold: hold_item.clone(),
+                toggle: toggle_item.clone(),
+                autostart: autostart_item.clone(),
+            });
 
             TrayIconBuilder::new()
                 .icon(build_tray_icon())
