@@ -4,6 +4,26 @@ A lightweight Windows desktop and system-tray utility for the **Flydigi Vader 5 
 
 GyroFlip preserves Flydigi Space Station's native gyro-to-stick curve even when aiming with both the right thumbstick and gyro simultaneously.
 
+![GyroFlip Dashboard](docs/gyroflip-ui.jpg)
+
+---
+
+## Recommended Setup (Works Across All Controller Profiles)
+
+If you switch between different profiles on your controller (for example, one profile using `LT` Hold, another using `RB` Toggle, or another with always-on gyro), you do **not** need to match GyroFlip's button or Hold/Toggle setting to each profile:
+
+1. **Run Calibration Once**: Open the **Calibration** tab and complete the two-step wizard (*Center right stick* -> *Push right stick straight up*).
+2. **Select `Always Active (No Trigger Required)`**: In the **Activation** tab, click **Always Active (No Trigger Required)** below the controller diagram.
+3. **Leave `Hold Mode` / `Toggle Mode` as-is**: When **Always Active** is selected, Hold Mode and Toggle Mode have no effect. GyroFlip automatically follows whatever Hold, Toggle, or button activation your active Space Station profile uses.
+
+### Why This Works Automatically
+
+- **When Space Station's gyro is OFF** (regardless of which profile or button Space Station uses to gate it), `combinedXInputRY` equals `rawStickY`, so `gyroY = 0` and `outputRY = rawStickY` (your physical thumbstick passes through unmodified).
+- **When Space Station's gyro turns ON** (whether via Hold, Toggle, `LT`, `RB`, rear paddles, or Always-On), `combinedXInputRY` includes the gyro signal, so `gyroY` becomes non-zero and `outputRY = rawStickY - gyroY` inverts **only** the gyro.
+
+> **When to use a specific button (`LT`, `RT`, `LB`, `RB`, `L3`, `R3`) + Hold/Toggle Mode:**
+> Only needed if you want GyroFlip itself to apply an extra gate on top of Space Station (for example, if a Space Station profile has always-on gyro or applies a non-linear right-stick curve/deadzone that differs slightly from the raw HID stick when gyro is off).
+
 ---
 
 ## How It Works
@@ -25,7 +45,7 @@ GyroFlip isolates the two signals at **1000 Hz** (`timeBeginPeriod(1)`):
 ## Features
 
 - **Minimalist Space Station-Inspired UI**: Dark matte-charcoal frameless window (`#1B1E23`) with electric-blue (`#1E90FF`) accents, interactive Vader 5 Pro diagram, and `Hold Mode` / `Toggle Mode` rail.
-- **Flexible Activation**: Trigger inversion on `LT`, `RT`, `LB`, `RB`, `L3`, `R3`, `M1`, `M2`, or `Always Active`, in either Hold or Toggle mode.
+- **Flexible Activation**: Trigger inversion on `LT`, `RT`, `LB`, `RB`, `L3`, `R3`, or `Always Active (No Trigger Required)`, in either Hold or Toggle mode.
 - **HID Calibration Wizard**: Guided two-step calibration (*Center right stick* -> *Push straight up*) that auto-detects VID/PID, Report ID, byte offset, endianness, and signed/unsigned format and saves them to `%APPDATA%\GyroFlip\config.json`.
 - **Live 60 Hz Axis Monitor**: Real-time bars for `Combined XInput RY`, `Raw Physical Stick Y`, `Isolated Gyro Y`, and `Virtual Output RY`, plus polling rate telemetry.
 - **System Tray & Global Hotkey**: Minimizes to the Windows system tray with quick toggles and `Ctrl+Alt+G` global bypass.
