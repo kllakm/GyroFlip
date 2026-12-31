@@ -221,6 +221,7 @@ export function App() {
               invoke('start_calibration_up');
             } else if (stSnapshot.calStage === 'completed') {
               setWizardOpen(false);
+              setActiveTab('activation');
             }
           }
         } else {
@@ -1142,7 +1143,10 @@ export function App() {
 
               {calStatus.stage === 'completed' && (
                 <button
-                  onClick={() => setWizardOpen(false)}
+                  onClick={() => {
+                    setWizardOpen(false);
+                    setActiveTab('activation');
+                  }}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
                 >
                   Finish (A)

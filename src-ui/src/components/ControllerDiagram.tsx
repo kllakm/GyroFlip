@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivationInput } from '../types';
+import vader5ProImg from '../assets/vader5pro.png';
 
 interface ControllerDiagramProps {
   selected: ActivationInput;
@@ -19,12 +20,12 @@ interface CalloutDef {
 }
 
 const CALLOUTS: CalloutDef[] = [
-  { id: 'lt', label: 'LT', x: 188, y: 42, targetX: 256, targetY: 112, shape: 'trigger-left' },
-  { id: 'rt', label: 'RT', x: 512, y: 42, targetX: 444, targetY: 112, shape: 'trigger-right' },
-  { id: 'lb', label: 'LB', x: 205, y: 98, targetX: 252, targetY: 128, shape: 'bumper-left' },
-  { id: 'rb', label: 'RB', x: 495, y: 98, targetX: 448, targetY: 128, shape: 'bumper-right' },
-  { id: 'l3', label: 'L3', x: 74, y: 185, targetX: 257, targetY: 178, shape: 'stick' },
-  { id: 'r3', label: 'R3', x: 626, y: 185, targetX: 387, targetY: 218, shape: 'stick' },
+  { id: 'lt', label: 'LT', x: 188, y: 42, targetX: 266, targetY: 104, shape: 'trigger-left' },
+  { id: 'rt', label: 'RT', x: 512, y: 42, targetX: 434, targetY: 104, shape: 'trigger-right' },
+  { id: 'lb', label: 'LB', x: 205, y: 98, targetX: 256, targetY: 115, shape: 'bumper-left' },
+  { id: 'rb', label: 'RB', x: 495, y: 98, targetX: 444, targetY: 115, shape: 'bumper-right' },
+  { id: 'l3', label: 'L3', x: 74, y: 185, targetX: 263, targetY: 170, shape: 'stick' },
+  { id: 'r3', label: 'R3', x: 626, y: 185, targetX: 385, targetY: 215, shape: 'stick' },
   { id: 'm2', label: 'M2', x: 298, y: 358, targetX: 298, targetY: 274, shape: 'paddle-left' },
   { id: 'm1', label: 'M1', x: 402, y: 358, targetX: 402, targetY: 274, shape: 'paddle-right' },
 ];
@@ -60,115 +61,15 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
           </filter>
         </defs>
 
-        {/* Vader 5 Pro Silhouette */}
-        <g transform="translate(175, 92)">
-          {/* Left & Right Bumpers */}
-          <path
-            d="M 55 24 Q 90 10 125 18 L 122 28 L 52 34 Z"
-            fill="#1D2026"
-            stroke="#3C424D"
-            strokeWidth="1"
-          />
-          <path
-            d="M 295 24 Q 260 10 225 18 L 228 28 L 298 34 Z"
-            fill="#1D2026"
-            stroke="#3C424D"
-            strokeWidth="1"
-          />
-
-          {/* Main Controller Shell */}
-          <path
-            d="M 66 26
-               C 110 14, 240 14, 284 26
-               C 312 34, 330 68, 342 135
-               C 351 182, 344 222, 320 228
-               C 298 234, 276 208, 256 176
-               C 242 158, 224 156, 175 156
-               C 126 156, 108 158, 94 176
-               C 74 208, 52 234, 30 228
-               C 6 222, -1 182, 8 135
-               C 20 68, 38 34, 66 26 Z"
-            fill="url(#bodyGrad)"
-            stroke="#434955"
-            strokeWidth="1.2"
-          />
-
-          {/* Left & Right Textured Grips */}
-          <path
-            d="M 26 112 C 12 154, 12 204, 34 222 C 52 224, 68 202, 84 174 C 68 154, 52 128, 26 112 Z"
-            fill="url(#gripGrad)"
-            opacity="0.85"
-          />
-          <path
-            d="M 324 112 C 338 154, 338 204, 316 222 C 298 224, 282 202, 266 174 C 282 154, 298 128, 324 112 Z"
-            fill="url(#gripGrad)"
-            opacity="0.85"
-          />
-
-          {/* Electric Blue Accent RGB Light Strip along bottom & grips */}
-          <path
-            d="M 32 214 Q 60 198 88 154 L 262 154 Q 290 198 318 214"
-            fill="none"
-            stroke="#1E90FF"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            filter="url(#blueGlow)"
-            opacity="0.92"
-          />
-
-          {/* Center GyroFlip Emblem (replaces Guide/Start/Select & brand text) */}
-          <g transform="translate(175, 68) scale(0.95)" filter="url(#blueGlow)">
-            <path
-              d="M -22 -16 L -4 -6 L -6 18 L -11 10 L -10 -2 L -19 -8 Z
-                 M -15 -2 L -11 2 L -11 8 L -15 4 Z"
-              fill="#298CFF"
-            />
-            <path
-              d="M 22 -16 L 4 -6 L 6 18 L 11 10 L 10 -2 L 19 -8 Z
-                 M 15 -2 L 11 2 L 11 8 L 15 4 Z"
-              fill="#1E90FF"
-            />
-          </g>
-
-          {/* Left Thumbstick (with knurled silver ring) */}
-          <circle cx="82" cy="86" r="22" fill="#1A1D22" stroke="#7A828F" strokeWidth="2.4" strokeDasharray="3 1.5" />
-          <circle cx="82" cy="86" r="15" fill="#2A2F38" stroke="#4A515E" strokeWidth="1.2" />
-          <circle cx="82" cy="86" r="10" fill="#1E2229" />
-
-          {/* Octagonal D-Pad */}
-          <g transform="translate(125, 126)">
-            <circle cx="0" cy="0" r="20" fill="#181B20" stroke="#383E48" strokeWidth="1" />
-            <path
-              d="M -6 -16 L 6 -16 L 6 -6 L 16 -6 L 16 6 L 6 6 L 6 16 L -6 16 L -6 6 L -16 6 L -16 -6 L -6 -6 Z"
-              fill="#2B303A"
-              stroke="#464D59"
-              strokeWidth="1"
-            />
-          </g>
-
-          {/* Right Thumbstick (with knurled silver ring) */}
-          <circle cx="212" cy="126" r="22" fill="#1A1D22" stroke="#7A828F" strokeWidth="2.4" strokeDasharray="3 1.5" />
-          <circle cx="212" cy="126" r="15" fill="#2A2F38" stroke="#4A515E" strokeWidth="1.2" />
-          <circle cx="212" cy="126" r="10" fill="#1E2229" />
-
-          {/* ABXY Face Buttons + C & Z Extra Buttons */}
-          <g fill="#262A33" stroke="#505866" strokeWidth="1.1" fontSize="8" fontWeight="600" textAnchor="middle">
-            <circle cx="268" cy="64" r="9" />
-            <text x="268" y="67" fill="#C8CDD6" stroke="none">Y</text>
-            <circle cx="288" cy="83" r="9" />
-            <text x="288" y="86" fill="#C8CDD6" stroke="none">B</text>
-            <circle cx="248" cy="83" r="9" />
-            <text x="248" y="86" fill="#C8CDD6" stroke="none">X</text>
-            <circle cx="268" cy="102" r="9" />
-            <text x="268" y="105" fill="#C8CDD6" stroke="none">A</text>
-
-            {/* C and Z buttons positioned relative to A and B like A/B are to X/Y */}
-            <circle cx="288" cy="121" r="6.5" />
-            <text x="288" y="123.5" fill="#9AA2AF" stroke="none" fontSize="6.5">C</text>
-            <circle cx="308" cy="102" r="6.5" />
-            <text x="308" y="104.5" fill="#9AA2AF" stroke="none" fontSize="6.5">Z</text>
-          </g>
-        </g>
+        {/* Vader 5 Pro PNG */}
+        <image
+          href={vader5ProImg}
+          x="190"
+          y="45"
+          width="320"
+          height="320"
+          preserveAspectRatio="xMidYMid meet"
+        />
 
         {/* Dotted lead lines rendered in front of controller silhouette */}
         {CALLOUTS.map((c) => {
