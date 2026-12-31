@@ -1,61 +1,95 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use gyroflip::calibration::CalibrationStatus;
 use gyroflip::config::{load_config, save_config, AppConfig};
 use gyroflip::engine::EngineHandle;
 use gyroflip::hidhide;
 use gyroflip::service_ipc::{ServiceRequest, ServiceResponse, SERVICE_ADDR};
-use once_cell::sync::OnceCell;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{ERROR_SUCCESS, NO_ERROR};
-use windows::Win32::System::Services::{
-    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
-    SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
-    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE,
-    SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
+    RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, WM_ENDSESSION,
+    WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
 };
 
 static STOP_SIGNAL: AtomicBool = AtomicBool::new(false);
-static STATUS_HANDLE: OnceCell<usize> = OnceCell::new();
 
-fn set_svc_status(state: u32, accept_controls: bool) {
-    if let Some(&raw) = STATUS_HANDLE.get() {
-        let handle = SERVICE_STATUS_HANDLE(raw as *mut _);
-        let status = SERVICE_STATUS {
-            dwServiceType: SERVICE_WIN32_OWN_PROCESS,
-            dwCurrentState: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE(state),
-            dwControlsAccepted: if accept_controls {
-                SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
-            } else {
-                0
-            },
-            dwWin32ExitCode: NO_ERROR.0,
-            dwServiceSpecificExitCode: 0,
-            dwCheckPoint: 0,
-            dwWaitHint: 2000,
-        };
-        unsafe {
-            let _ = SetServiceStatus(handle, &status);
+unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> windows::Win32::Foundation::BOOL {
+    STOP_SIGNAL.store(true, Ordering::SeqCst);
+    hidhide::restore_cloak_failsafe();
+    windows::Win32::Foundation::FALSE
+}
+
+unsafe extern "system" fn hidden_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_QUERYENDSESSION | WM_ENDSESSION => {
+            STOP_SIGNAL.store(true, Ordering::SeqCst);
+            hidhide::restore_cloak_failsafe();
+            LRESULT(1)
         }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
-unsafe extern "system" fn service_ctrl_handler(
-    ctrl: u32,
-    _event_type: u32,
-    _event_data: *mut std::ffi::c_void,
-    _context: *mut std::ffi::c_void,
-) -> u32 {
-    match ctrl {
-        SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
-            set_svc_status(SERVICE_STOP_PENDING.0, false);
-            STOP_SIGNAL.store(true, Ordering::SeqCst);
-            NO_ERROR.0
+fn spawn_session_end_listener() {
+    std::thread::spawn(move || unsafe {
+        let class_name: Vec<u16> = "GyroFlipServiceHiddenClass\0".encode_utf16().collect();
+        let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(hidden_wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+
+        let _hwnd = CreateWindowExW(
+            Default::default(),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(class_name.as_ptr()),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            hinstance,
+            None,
+        );
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        _ => ERROR_SUCCESS.0,
+        PostQuitMessage(0);
+    });
+}
+
+fn ensure_single_service_instance() -> bool {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = "Local\\GyroFlipBackgroundServiceMutex\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let _mutex = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+        GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
 
@@ -136,10 +170,6 @@ fn handle_client(mut stream: TcpStream, engine: &Arc<EngineHandle>) {
         }
         Ok(ServiceRequest::GetHidHideDiag) => ServiceResponse::Text(hidhide::get_diagnostics()),
         Ok(ServiceRequest::DisableService) => {
-            let _ = std::process::Command::new("sc.exe")
-                .args(["config", "GyroFlipService", "start=", "disabled"])
-                .creation_flags(0x0800_0000)
-                .status();
             STOP_SIGNAL.store(true, Ordering::SeqCst);
             ServiceResponse::Ok
         }
@@ -152,12 +182,21 @@ fn handle_client(mut stream: TcpStream, engine: &Arc<EngineHandle>) {
     }
 }
 
-fn run_service_body() {
+fn main() {
+    if !ensure_single_service_instance() {
+        return;
+    }
+
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         hidhide::restore_cloak_failsafe();
         default_hook(info);
     }));
+
+    unsafe {
+        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+    }
+    spawn_session_end_listener();
 
     let cfg = load_config();
     let engine = Arc::new(EngineHandle::start(cfg));
@@ -179,42 +218,4 @@ fn run_service_body() {
     }
 
     engine.stop();
-}
-
-unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows::core::PWSTR) {
-    let svc_name: Vec<u16> = "GyroFlipService\0".encode_utf16().collect();
-    if let Ok(handle) = RegisterServiceCtrlHandlerExW(
-        PCWSTR(svc_name.as_ptr()),
-        Some(service_ctrl_handler),
-        None,
-    ) {
-        let _ = STATUS_HANDLE.set(handle.0 as usize);
-    }
-
-    set_svc_status(SERVICE_START_PENDING.0, false);
-    set_svc_status(SERVICE_RUNNING.0, true);
-
-    run_service_body();
-
-    set_svc_status(SERVICE_STOPPED.0, false);
-}
-
-fn main() {
-    if std::env::args().any(|a| a == "--console") {
-        run_service_body();
-        return;
-    }
-
-    let svc_name: Vec<u16> = "GyroFlipService\0".encode_utf16().collect();
-    let table = [
-        SERVICE_TABLE_ENTRYW {
-            lpServiceName: windows::core::PWSTR(svc_name.as_ptr() as *mut u16),
-            lpServiceProc: Some(service_main),
-        },
-        SERVICE_TABLE_ENTRYW::default(),
-    ];
-
-    unsafe {
-        let _ = StartServiceCtrlDispatcherW(table.as_ptr());
-    }
 }

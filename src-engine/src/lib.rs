@@ -57,19 +57,17 @@ pub struct ServiceStatusInfo {
 }
 
 fn query_service_status_sync() -> ServiceStatusInfo {
-    let q_out = Command::new("sc.exe")
-        .args(["query", "GyroFlipService"])
+    let q_out = Command::new("schtasks.exe")
+        .args(["/Query", "/TN", "GyroFlipBackground", "/FO", "LIST"])
         .creation_flags(0x0800_0000)
         .output();
 
-    let (installed, running_sc) = match q_out {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            let exists = o.status.success() && !stdout.contains("1060");
-            let is_running = stdout.contains("RUNNING");
-            (exists, is_running)
+    let (installed, disabled) = match q_out {
+        Ok(o) if o.status.success() => {
+            let stdout = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
+            (true, stdout.contains("disabled"))
         }
-        Err(_) => (false, false),
+        _ => (false, false),
     };
 
     if !installed {
@@ -80,14 +78,7 @@ fn query_service_status_sync() -> ServiceStatusInfo {
         };
     }
 
-    let disabled = Command::new("sc.exe")
-        .args(["qc", "GyroFlipService"])
-        .creation_flags(0x0800_0000)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("DISABLED"))
-        .unwrap_or(false);
-
-    let running = running_sc || is_service_reachable();
+    let running = is_service_reachable();
 
     ServiceStatusInfo {
         installed,
@@ -407,7 +398,7 @@ async fn set_background_service_enabled(enabled: bool) -> Result<ServiceStatusIn
         if enabled {
             run_elevated_cmd(
                 "cmd.exe",
-                "/C sc.exe config GyroFlipService start= auto && sc.exe start GyroFlipService",
+                "/C schtasks.exe /Change /TN GyroFlipBackground /ENABLE && schtasks.exe /Run /TN GyroFlipBackground",
             )?;
             for _ in 0..20 {
                 if is_service_reachable() {
@@ -417,10 +408,10 @@ async fn set_background_service_enabled(enabled: bool) -> Result<ServiceStatusIn
             }
         } else {
             let _ = send_request(&ServiceRequest::DisableService);
-            run_elevated_cmd(
+            let _ = run_elevated_cmd(
                 "cmd.exe",
-                "/C sc.exe stop GyroFlipService & sc.exe config GyroFlipService start= disabled",
-            )?;
+                "/C schtasks.exe /Change /TN GyroFlipBackground /DISABLE & schtasks.exe /End /TN GyroFlipBackground & taskkill.exe /F /IM GyroFlipService.exe",
+            );
             hidhide::restore_cloak_failsafe();
         }
         Ok(query_service_status_sync())
@@ -765,6 +756,12 @@ pub fn run() {
     cfg.start_with_windows = is_start_with_windows_enabled();
 
     let engine: Option<Arc<EngineHandle>> = if svc_status.installed {
+        if !svc_status.disabled && !svc_status.running {
+            let _ = Command::new("schtasks.exe")
+                .args(["/Run", "/TN", "GyroFlipBackground"])
+                .creation_flags(0x0800_0000)
+                .status();
+        }
         None
     } else {
         let default_hook = std::panic::take_hook();

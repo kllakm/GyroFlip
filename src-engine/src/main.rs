@@ -56,8 +56,8 @@ fn ensure_single_instance() -> bool {
 
 fn is_service_installed() -> bool {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("sc.exe")
-        .args(["query", "GyroFlipService"])
+    std::process::Command::new("schtasks.exe")
+        .args(["/Query", "/TN", "GyroFlipBackground"])
         .creation_flags(0x0800_0000)
         .output()
         .map(|o| o.status.success())
