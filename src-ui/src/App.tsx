@@ -302,23 +302,38 @@ export function App() {
       {/* Main Content Area with Left Curved Mode Rail */}
       <div className="flex-1 relative flex items-center justify-center px-6 overflow-hidden">
         {/* Left Floating Mode Rail */}
-        <div className="absolute left-5 top-1/2 -translate-y-1/2 rail-surface rounded-2xl p-2 flex flex-col gap-1 z-20 w-32">
+        <div
+          title={
+            config.activation_input === 'always'
+              ? 'Hold / Toggle only applies when a trigger or button is selected'
+              : undefined
+          }
+          className={`absolute left-5 top-1/2 -translate-y-1/2 rail-surface rounded-2xl p-2 flex flex-col gap-1 z-20 w-32 transition-opacity ${
+            config.activation_input === 'always' ? 'opacity-45' : ''
+          }`}
+        >
           <button
             onClick={() => handleSelectMode('hold')}
-            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all cursor-pointer ${
-              config.activation_mode === 'hold'
-                ? 'text-[#298CFF] bg-[#1E90FF]/10'
-                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5'
+            disabled={config.activation_input === 'always'}
+            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all ${
+              config.activation_input === 'always'
+                ? 'text-[#7F8691] cursor-not-allowed'
+                : config.activation_mode === 'hold'
+                ? 'text-[#298CFF] bg-[#1E90FF]/10 cursor-pointer'
+                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5 cursor-pointer'
             }`}
           >
             Hold Mode
           </button>
           <button
             onClick={() => handleSelectMode('toggle')}
-            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all cursor-pointer ${
-              config.activation_mode === 'toggle'
-                ? 'text-[#298CFF] bg-[#1E90FF]/10'
-                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5'
+            disabled={config.activation_input === 'always'}
+            className={`px-3 py-2.5 rounded-xl text-left text-xs font-medium transition-all ${
+              config.activation_input === 'always'
+                ? 'text-[#7F8691] cursor-not-allowed'
+                : config.activation_mode === 'toggle'
+                ? 'text-[#298CFF] bg-[#1E90FF]/10 cursor-pointer'
+                : 'text-[#EAECEF]/80 hover:text-[#EAECEF] hover:bg-white/5 cursor-pointer'
             }`}
           >
             Toggle Mode

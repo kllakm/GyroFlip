@@ -282,20 +282,29 @@ pub fn run() {
                 cfg.enabled,
                 None::<&str>,
             )?;
+            let always_item = CheckMenuItem::with_id(
+                app,
+                "mode_always",
+                "Always Active (No Trigger)",
+                true,
+                cfg.activation_input == ActivationInput::Always,
+                None::<&str>,
+            )?;
+            let not_always = cfg.activation_input != ActivationInput::Always;
             let hold_item = CheckMenuItem::with_id(
                 app,
                 "mode_hold",
                 "Mode: Hold",
-                true,
-                cfg.activation_mode == ActivationMode::Hold,
+                not_always,
+                not_always && cfg.activation_mode == ActivationMode::Hold,
                 None::<&str>,
             )?;
             let toggle_item = CheckMenuItem::with_id(
                 app,
                 "mode_toggle",
                 "Mode: Toggle",
-                true,
-                cfg.activation_mode == ActivationMode::Toggle,
+                not_always,
+                not_always && cfg.activation_mode == ActivationMode::Toggle,
                 None::<&str>,
             )?;
             let calibrate_item =
@@ -318,6 +327,7 @@ pub fn run() {
                     &open_item,
                     &sep1,
                     &enabled_item,
+                    &always_item,
                     &hold_item,
                     &toggle_item,
                     &calibrate_item,
@@ -328,6 +338,7 @@ pub fn run() {
             )?;
 
             let enabled_ref = enabled_item.clone();
+            let always_ref = always_item.clone();
             let hold_ref = hold_item.clone();
             let toggle_ref = toggle_item.clone();
             let autostart_ref = autostart_item.clone();
@@ -364,6 +375,22 @@ pub fn run() {
                             let _ = save_config(&c);
                             let _ = enabled_ref.set_checked(c.enabled);
                             let _ = app.emit("gyroflip://toggled", c.enabled);
+                        }
+                        "mode_always" => {
+                            let mut c = engine_for_tray.config.lock();
+                            let next_always = c.activation_input != ActivationInput::Always;
+                            c.activation_input = if next_always {
+                                ActivationInput::Always
+                            } else {
+                                ActivationInput::Lt
+                            };
+                            let _ = save_config(&c);
+                            let _ = always_ref.set_checked(next_always);
+                            let _ = hold_ref.set_enabled(!next_always);
+                            let _ = toggle_ref.set_enabled(!next_always);
+                            let _ = hold_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Hold);
+                            let _ = toggle_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Toggle);
+                            let _ = app.emit("gyroflip://config_changed", c.clone());
                         }
                         "mode_hold" => {
                             let mut c = engine_for_tray.config.lock();
