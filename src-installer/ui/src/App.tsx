@@ -53,7 +53,6 @@ export function App() {
   });
   const [running, setRunning] = useState(false);
   const [launchAfter, setLaunchAfter] = useState(true);
-  const [restartAfter, setRestartAfter] = useState(true);
   const [startWithWindows, setStartWithWindows] = useState(false);
 
   const appWindow = getCurrentWindow();
@@ -82,7 +81,7 @@ export function App() {
   const handleInstall = async () => {
     setRunning(true);
     await invoke('start_install', {
-      launchAfter: needsReboot ? false : launchAfter,
+      launchAfter,
       startWithWindows,
     });
   };
@@ -242,18 +241,8 @@ export function App() {
             </div>
 
             {!running && !progress.finished && (
-              <div className="flex items-center justify-center gap-6 text-xs text-[#EAECEF]/90">
-                {needsReboot ? (
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={restartAfter}
-                      onChange={(e) => setRestartAfter(e.target.checked)}
-                      className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
-                    />
-                    <span>Restart PC after install (Recommended)</span>
-                  </label>
-                ) : (
+              <div className="flex flex-col items-center gap-2">
+                <div className="flex items-center justify-center gap-6 text-xs text-[#EAECEF]/90">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -263,16 +252,21 @@ export function App() {
                     />
                     <span>Launch GyroFlip now</span>
                   </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={startWithWindows}
+                      onChange={(e) => setStartWithWindows(e.target.checked)}
+                      className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Launch UI with Windows</span>
+                  </label>
+                </div>
+                {needsReboot && (
+                  <div className="text-[11px] text-[#7F8691]">
+                    Note: A PC restart is recommended after first-time driver installation.
+                  </div>
                 )}
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={startWithWindows}
-                    onChange={(e) => setStartWithWindows(e.target.checked)}
-                    className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
-                  />
-                  <span>Launch UI with Windows</span>
-                </label>
               </div>
             )}
           </>
@@ -309,20 +303,14 @@ export function App() {
         {progress.finished ? (
           <button
             onClick={async () => {
-              if (!info?.is_uninstall_mode && !progress.error) {
-                if (needsReboot && restartAfter) {
-                  await invoke('reboot_now');
-                } else if (!needsReboot && launchAfter) {
-                  await invoke('launch_installed_app');
-                }
+              if (!info?.is_uninstall_mode && !progress.error && launchAfter) {
+                await invoke('launch_installed_app');
               }
               appWindow.close();
             }}
             className="px-8 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.35)] transition-all cursor-pointer"
           >
-            {!info?.is_uninstall_mode && needsReboot && restartAfter && !progress.error
-              ? 'Finish & Restart PC'
-              : 'Finish & Close'}
+            Finish &amp; Close
           </button>
         ) : info?.is_uninstall_mode ? (
           <button

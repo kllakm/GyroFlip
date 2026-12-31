@@ -109,6 +109,7 @@ export function App() {
   const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
   const [rebootPending, setRebootPending] = useState<boolean>(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+  const [onboardingStep, setOnboardingStep] = useState<number>(0);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const prevButtonsRef = React.useRef<number>(0);
@@ -166,7 +167,21 @@ export function App() {
         const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
         const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
 
-        if (wizardOpen) {
+        if (showOnboarding) {
+          if (bPressed) {
+            finishOnboarding(false);
+          } else if (dpadPrev || lbPressed) {
+            setOnboardingStep((s) => Math.max(0, s - 1));
+          } else if (dpadNext || rbPressed) {
+            setOnboardingStep((s) => Math.min(2, s + 1));
+          } else if (aPressed) {
+            if (onboardingStep < 2) {
+              setOnboardingStep((s) => s + 1);
+            } else {
+              finishOnboarding(!config.calibration.calibrated);
+            }
+          }
+        } else if (wizardOpen) {
           if (bPressed) {
             setWizardOpen(false);
           } else if (aPressed) {
@@ -222,7 +237,7 @@ export function App() {
       unlistenCfg.then((f) => f());
       unlistenCal.then((f) => f());
     };
-  }, [activeTab, wizardOpen, calStatus.stage]);
+  }, [activeTab, wizardOpen, calStatus.stage, showOnboarding, onboardingStep, config.calibration.calibrated]);
 
   const updateConfig = async (next: AppConfig) => {
     setConfig(next);
@@ -302,6 +317,26 @@ export function App() {
       setVigemMsg(String(e));
     } finally {
       setInstallingVigem(false);
+    }
+  };
+
+  const finishOnboarding = async (openCal: boolean) => {
+    setShowOnboarding(false);
+    setOnboardingStep(0);
+    if (!config.onboarding_completed) {
+      await updateConfig({ ...config, onboarding_completed: true });
+    }
+    if (openCal) {
+      await invoke('reset_calibration').catch(() => {});
+      setCalStatus({
+        stage: 'idle',
+        progress: 0,
+        message: 'Leave the right stick centered, then press A or click Continue.',
+        candidate_count: 0,
+        result: null,
+      });
+      setActiveTab('calibration');
+      setWizardOpen(true);
     }
   };
 
@@ -873,28 +908,13 @@ export function App() {
         );
       })()}
 
-      {/* First-Run Onboarding Modal */}
+      {/* First-Run Onboarding Overlay */}
       {showOnboarding && (
         <OnboardingModal
+          step={onboardingStep}
+          setStep={setOnboardingStep}
           calibrated={config.calibration.calibrated}
-          onComplete={async (openCal) => {
-            setShowOnboarding(false);
-            if (!config.onboarding_completed) {
-              await updateConfig({ ...config, onboarding_completed: true });
-            }
-            if (openCal) {
-              await invoke('reset_calibration').catch(() => {});
-              setCalStatus({
-                stage: 'idle',
-                progress: 0,
-                message: 'Leave the right stick centered, then press A or click Continue.',
-                candidate_count: 0,
-                result: null,
-              });
-              setActiveTab('calibration');
-              setWizardOpen(true);
-            }
-          }}
+          onComplete={finishOnboarding}
         />
       )}
 
