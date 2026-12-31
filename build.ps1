@@ -60,6 +60,7 @@ GetAvailableCoreWebView2BrowserVersionStringWithOptions
 Write-Host "=== [2/4] Building Rust Engine & Tauri App (src-engine) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $Root "src-engine")
 cargo build --release --features tauri/custom-protocol
+if ($LASTEXITCODE -ne 0) { throw "src-engine cargo build failed" }
 $EngineExe = Join-Path $Root "src-engine\target\release\GyroFlip.exe"
 $ServiceExe = Join-Path $Root "src-engine\target\release\GyroFlipService.exe"
 if (-not (Test-Path $EngineExe)) {
@@ -112,6 +113,7 @@ Pop-Location
 
 Push-Location (Join-Path $Root "src-installer")
 cargo build --release --features tauri/custom-protocol
+if ($LASTEXITCODE -ne 0) { throw "src-installer cargo build failed" }
 $SetupExe = Join-Path $Root "src-installer\target\release\GyroFlip-Setup.exe"
 if (-not (Test-Path $SetupExe)) {
     throw "Expected GyroFlip-Setup.exe at $SetupExe"

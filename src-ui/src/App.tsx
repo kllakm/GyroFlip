@@ -147,68 +147,72 @@ export function App() {
       setWizardOpen(true);
     });
 
-    const timer = setInterval(() => {
-      invoke<EngineTelemetry>('get_telemetry')
-        .then((tel) => {
-          setTelemetry(tel);
-          const prev = prevButtonsRef.current;
-          const curr = tel.buttons_mask;
-          prevButtonsRef.current = curr;
+    let inFlight = false;
+    const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const tel = await invoke<EngineTelemetry>('get_telemetry');
+        setTelemetry(tel);
+        const prev = prevButtonsRef.current;
+        const curr = tel.buttons_mask;
+        prevButtonsRef.current = curr;
 
-          const rising = (mask: number) => (curr & mask) !== 0 && (prev & mask) === 0;
-          const aPressed = rising(0x1000);
-          const bPressed = rising(0x2000);
-          const lbPressed = rising(0x0100);
-          const rbPressed = rising(0x0200);
-          const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
-          const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
+        const rising = (mask: number) => (curr & mask) !== 0 && (prev & mask) === 0;
+        const aPressed = rising(0x1000);
+        const bPressed = rising(0x2000);
+        const lbPressed = rising(0x0100);
+        const rbPressed = rising(0x0200);
+        const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
+        const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
 
-          if (wizardOpen) {
-            if (bPressed) {
+        if (wizardOpen) {
+          if (bPressed) {
+            setWizardOpen(false);
+          } else if (aPressed) {
+            if (calStatus.stage === 'idle' || calStatus.stage === 'failed') {
+              invoke('start_calibration_center');
+            } else if (calStatus.stage === 'waiting_for_up') {
+              invoke('start_calibration_up');
+            } else if (calStatus.stage === 'completed') {
               setWizardOpen(false);
-            } else if (aPressed) {
-              if (calStatus.stage === 'idle' || calStatus.stage === 'failed') {
-                invoke('start_calibration_center');
-              } else if (calStatus.stage === 'waiting_for_up') {
-                invoke('start_calibration_up');
-              } else if (calStatus.stage === 'completed') {
-                setWizardOpen(false);
-              }
-            }
-          } else {
-            if (lbPressed) {
-              setActiveTab((t) => {
-                const idx = TABS.findIndex((x) => x.id === t);
-                return TABS[(idx - 1 + TABS.length) % TABS.length].id;
-              });
-            } else if (rbPressed) {
-              setActiveTab((t) => {
-                const idx = TABS.findIndex((x) => x.id === t);
-                return TABS[(idx + 1) % TABS.length].id;
-              });
-            } else if (bPressed) {
-              appWindow.hide();
-            } else if (activeTab === 'activation' && (dpadPrev || dpadNext)) {
-              setConfig((c) => {
-                const idx = ACTIVATION_ORDER.indexOf(c.activation_input);
-                const dir = dpadNext ? 1 : -1;
-                const next = ACTIVATION_ORDER[(idx + dir + ACTIVATION_ORDER.length) % ACTIVATION_ORDER.length];
-                invoke<AppConfig>('set_activation_input', { input: next }).catch(() => {});
-                return { ...c, activation_input: next };
-              });
             }
           }
-        })
-        .catch(() => {});
-      if (activeTab === 'calibration' || wizardOpen) {
-        invoke<CalibrationStatus>('get_calibration_status')
-          .then((st) => {
-            setCalStatus(st);
-            if (st.stage === 'completed' && st.result) {
-              setConfig((prev) => ({ ...prev, calibration: st.result! }));
-            }
-          })
-          .catch(() => {});
+        } else {
+          if (lbPressed) {
+            setActiveTab((t) => {
+              const idx = TABS.findIndex((x) => x.id === t);
+              return TABS[(idx - 1 + TABS.length) % TABS.length].id;
+            });
+          } else if (rbPressed) {
+            setActiveTab((t) => {
+              const idx = TABS.findIndex((x) => x.id === t);
+              return TABS[(idx + 1) % TABS.length].id;
+            });
+          } else if (bPressed) {
+            appWindow.hide();
+          } else if (activeTab === 'activation' && (dpadPrev || dpadNext)) {
+            setConfig((c) => {
+              const idx = ACTIVATION_ORDER.indexOf(c.activation_input);
+              const dir = dpadNext ? 1 : -1;
+              const next = ACTIVATION_ORDER[(idx + dir + ACTIVATION_ORDER.length) % ACTIVATION_ORDER.length];
+              invoke<AppConfig>('set_activation_input', { input: next }).catch(() => {});
+              return { ...c, activation_input: next };
+            });
+          }
+        }
+
+        if (activeTab === 'calibration' || wizardOpen) {
+          const st = await invoke<CalibrationStatus>('get_calibration_status');
+          setCalStatus(st);
+          if (st.stage === 'completed' && st.result) {
+            setConfig((prev) => ({ ...prev, calibration: st.result! }));
+          }
+        }
+      } catch {
+        // Ignore transient IPC errors
+      } finally {
+        inFlight = false;
       }
     }, 33);
 

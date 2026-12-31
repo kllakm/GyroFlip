@@ -404,6 +404,11 @@ fn start_install(
                 return;
             }
             let _ = Command::new("sc.exe")
+                .args(["delete", "GyroFlipService"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let _ = Command::new("sc.exe")
                 .args([
                     "create",
                     "GyroFlipService",

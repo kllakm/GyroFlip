@@ -75,85 +75,110 @@ fn sync_tray_menu(state: &AppState, cfg: &AppConfig) {
 }
 
 #[tauri::command]
-fn get_config(state: State<'_, AppState>) -> AppConfig {
-    let mut cfg = if let Some(eng) = state.engine.as_ref() {
-        eng.config.lock().clone()
-    } else if let Ok(ServiceResponse::Config(c)) = send_request(&ServiceRequest::GetConfig) {
-        c
-    } else {
-        load_config()
-    };
-    cfg.start_with_windows = is_start_with_windows_enabled();
-    cfg
+async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let eng = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cfg = if let Some(eng) = eng.as_ref() {
+            eng.config.lock().clone()
+        } else if let Ok(ServiceResponse::Config(c)) = send_request(&ServiceRequest::GetConfig) {
+            c
+        } else {
+            load_config()
+        };
+        cfg.start_with_windows = is_start_with_windows_enabled();
+        Ok(cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<AppConfig, String> {
+async fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<AppConfig, String> {
     if new_config.start_with_windows != is_start_with_windows_enabled() {
         set_start_with_windows(new_config.start_with_windows)?;
     }
-    let saved = if let Some(eng) = state.engine.as_ref() {
-        save_config(&new_config)?;
-        *eng.config.lock() = new_config.clone();
-        new_config
-    } else {
-        match send_request(&ServiceRequest::UpdateConfig(new_config.clone()))? {
-            ServiceResponse::Config(c) => c,
-            ServiceResponse::Err(e) => return Err(e),
-            _ => new_config,
+    let eng = state.engine.clone();
+    let cfg_clone = new_config.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        if let Some(eng) = eng.as_ref() {
+            save_config(&cfg_clone)?;
+            *eng.config.lock() = cfg_clone.clone();
+            Ok(cfg_clone)
+        } else {
+            match send_request(&ServiceRequest::UpdateConfig(cfg_clone.clone()))? {
+                ServiceResponse::Config(c) => Ok(c),
+                ServiceResponse::Err(e) => Err(e),
+                _ => Ok(cfg_clone),
+            }
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     sync_tray_menu(&state, &saved);
     Ok(saved)
 }
 
 #[tauri::command]
-fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
-    let mut def = if let Some(eng) = state.engine.as_ref() {
-        let current = eng.config.lock().clone();
-        let mut d = AppConfig::default();
-        d.calibration = current.calibration;
-        d.onboarding_completed = current.onboarding_completed;
-        save_config(&d)?;
-        *eng.config.lock() = d.clone();
-        d
-    } else {
-        match send_request(&ServiceRequest::ResetDefaults)? {
-            ServiceResponse::Config(c) => c,
-            ServiceResponse::Err(e) => return Err(e),
-            _ => AppConfig::default(),
+async fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let eng = state.engine.clone();
+    let mut def = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        if let Some(eng) = eng.as_ref() {
+            let current = eng.config.lock().clone();
+            let mut d = AppConfig::default();
+            d.calibration = current.calibration;
+            d.onboarding_completed = current.onboarding_completed;
+            save_config(&d)?;
+            *eng.config.lock() = d.clone();
+            Ok(d)
+        } else {
+            match send_request(&ServiceRequest::ResetDefaults)? {
+                ServiceResponse::Config(c) => Ok(c),
+                ServiceResponse::Err(e) => Err(e),
+                _ => Ok(AppConfig::default()),
+            }
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     def.start_with_windows = is_start_with_windows_enabled();
     sync_tray_menu(&state, &def);
     Ok(def)
 }
 
 #[tauri::command]
-fn get_telemetry(state: State<'_, AppState>) -> EngineTelemetry {
+async fn get_telemetry(state: State<'_, AppState>) -> Result<EngineTelemetry, String> {
     if let Some(eng) = state.engine.as_ref() {
-        eng.telemetry.lock().clone()
-    } else if let Ok(ServiceResponse::Telemetry(t)) = send_request(&ServiceRequest::GetTelemetry) {
-        t
-    } else {
-        EngineTelemetry {
-            status_text: "Background service stopped".to_string(),
-            ..Default::default()
-        }
+        return Ok(eng.telemetry.lock().clone());
     }
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Ok(ServiceResponse::Telemetry(t)) = send_request(&ServiceRequest::GetTelemetry) {
+            t
+        } else {
+            EngineTelemetry {
+                status_text: "Background service stopped".to_string(),
+                ..Default::default()
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn start_calibration_center(state: State<'_, AppState>) {
+async fn start_calibration_center(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(eng) = state.engine.as_ref() {
         eng.calibration.start_center_capture();
     } else {
-        let _ = send_request(&ServiceRequest::StartCalCenter);
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            let _ = send_request(&ServiceRequest::StartCalCenter);
+        })
+        .await;
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn start_calibration_up(state: State<'_, AppState>) {
+async fn start_calibration_up(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(eng) = state.engine.as_ref() {
         let cfg_arc = eng.config.clone();
         eng.calibration.start_up_capture(move |cal| {
@@ -162,83 +187,111 @@ fn start_calibration_up(state: State<'_, AppState>) {
             let _ = save_config(&cfg);
         });
     } else {
-        let _ = send_request(&ServiceRequest::StartCalUp);
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            let _ = send_request(&ServiceRequest::StartCalUp);
+        })
+        .await;
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn get_calibration_status(state: State<'_, AppState>) -> CalibrationStatus {
+async fn get_calibration_status(state: State<'_, AppState>) -> Result<CalibrationStatus, String> {
     if let Some(eng) = state.engine.as_ref() {
-        eng.calibration.status.lock().clone()
-    } else if let Ok(ServiceResponse::CalStatus(st)) = send_request(&ServiceRequest::GetCalStatus) {
-        st
-    } else {
-        CalibrationStatus::default()
+        return Ok(eng.calibration.status.lock().clone());
     }
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Ok(ServiceResponse::CalStatus(st)) = send_request(&ServiceRequest::GetCalStatus) {
+            st
+        } else {
+            CalibrationStatus::default()
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn reset_calibration(state: State<'_, AppState>) {
+async fn reset_calibration(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(eng) = state.engine.as_ref() {
         *eng.calibration.status.lock() = CalibrationStatus::default();
     } else {
-        let _ = send_request(&ServiceRequest::ResetCal);
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            let _ = send_request(&ServiceRequest::ResetCal);
+        })
+        .await;
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
-    let cfg = if let Some(eng) = state.engine.as_ref() {
-        let mut cfg = eng.config.lock();
-        cfg.enabled = !cfg.enabled;
-        save_config(&cfg)?;
-        cfg.clone()
-    } else {
-        match send_request(&ServiceRequest::ToggleEnabled)? {
-            ServiceResponse::Bool(_) => match send_request(&ServiceRequest::GetConfig)? {
-                ServiceResponse::Config(c) => c,
-                _ => load_config(),
-            },
-            ServiceResponse::Err(e) => return Err(e),
-            _ => load_config(),
+async fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    let eng = state.engine.clone();
+    let cfg = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        if let Some(eng) = eng.as_ref() {
+            let mut cfg = eng.config.lock();
+            cfg.enabled = !cfg.enabled;
+            save_config(&cfg)?;
+            Ok(cfg.clone())
+        } else {
+            match send_request(&ServiceRequest::ToggleEnabled)? {
+                ServiceResponse::Bool(_) => match send_request(&ServiceRequest::GetConfig)? {
+                    ServiceResponse::Config(c) => Ok(c),
+                    _ => Ok(load_config()),
+                },
+                ServiceResponse::Err(e) => Err(e),
+                _ => Ok(load_config()),
+            }
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     sync_tray_menu(&state, &cfg);
     Ok(cfg.enabled)
 }
 
 #[tauri::command]
-fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
-    let cfg = if let Some(eng) = state.engine.as_ref() {
-        let mut cfg = eng.config.lock();
-        cfg.activation_input = input;
-        save_config(&cfg)?;
-        cfg.clone()
-    } else {
-        match send_request(&ServiceRequest::SetActivationInput(input))? {
-            ServiceResponse::Config(c) => c,
-            ServiceResponse::Err(e) => return Err(e),
-            _ => load_config(),
+async fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
+    let eng = state.engine.clone();
+    let cfg = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        if let Some(eng) = eng.as_ref() {
+            let mut cfg = eng.config.lock();
+            cfg.activation_input = input;
+            save_config(&cfg)?;
+            Ok(cfg.clone())
+        } else {
+            match send_request(&ServiceRequest::SetActivationInput(input))? {
+                ServiceResponse::Config(c) => Ok(c),
+                ServiceResponse::Err(e) => Err(e),
+                _ => Ok(load_config()),
+            }
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
 }
 
 #[tauri::command]
-fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
-    let cfg = if let Some(eng) = state.engine.as_ref() {
-        let mut cfg = eng.config.lock();
-        cfg.activation_mode = mode;
-        save_config(&cfg)?;
-        cfg.clone()
-    } else {
-        match send_request(&ServiceRequest::SetActivationMode(mode))? {
-            ServiceResponse::Config(c) => c,
-            ServiceResponse::Err(e) => return Err(e),
-            _ => load_config(),
+async fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
+    let eng = state.engine.clone();
+    let cfg = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        if let Some(eng) = eng.as_ref() {
+            let mut cfg = eng.config.lock();
+            cfg.activation_mode = mode;
+            save_config(&cfg)?;
+            Ok(cfg.clone())
+        } else {
+            match send_request(&ServiceRequest::SetActivationMode(mode))? {
+                ServiceResponse::Config(c) => Ok(c),
+                ServiceResponse::Err(e) => Err(e),
+                _ => Ok(load_config()),
+            }
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
 }
@@ -249,18 +302,22 @@ fn check_hidhide_status() -> bool {
 }
 
 #[tauri::command]
-fn get_hidhide_diagnostics(state: State<'_, AppState>) -> String {
+async fn get_hidhide_diagnostics(state: State<'_, AppState>) -> Result<String, String> {
     if state.engine.is_some() {
-        hidhide::get_diagnostics()
-    } else if let Ok(ServiceResponse::Text(t)) = send_request(&ServiceRequest::GetHidHideDiag) {
-        t
-    } else {
-        hidhide::get_diagnostics()
+        return Ok(hidhide::get_diagnostics());
     }
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Ok(ServiceResponse::Text(t)) = send_request(&ServiceRequest::GetHidHideDiag) {
+            t
+        } else {
+            hidhide::get_diagnostics()
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn get_service_status() -> ServiceStatusInfo {
+fn query_service_status_sync() -> ServiceStatusInfo {
     let q = Command::new("sc.exe")
         .args(["query", "GyroFlipService"])
         .creation_flags(0x0800_0000)
@@ -280,6 +337,13 @@ fn get_service_status() -> ServiceStatusInfo {
         running,
         disabled,
     }
+}
+
+#[tauri::command]
+async fn get_service_status() -> Result<ServiceStatusInfo, String> {
+    tauri::async_runtime::spawn_blocking(query_service_status_sync)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -313,7 +377,7 @@ async fn set_background_service_enabled(enable: bool) -> Result<ServiceStatusInf
         }
         std::thread::sleep(std::time::Duration::from_millis(600));
     }
-    Ok(get_service_status())
+    Ok(query_service_status_sync())
 }
 
 #[tauri::command]
@@ -645,7 +709,7 @@ where
 }
 
 pub fn run() {
-    let svc_status = get_service_status();
+    let svc_status = query_service_status_sync();
     let use_service = svc_status.installed;
 
     if !use_service {

@@ -42,7 +42,7 @@ pub enum ServiceResponse {
 pub fn send_request(req: &ServiceRequest) -> Result<ServiceResponse, String> {
     let mut stream = TcpStream::connect_timeout(
         &SERVICE_ADDR.parse().unwrap(),
-        Duration::from_millis(250),
+        Duration::from_millis(60),
     )
     .map_err(|e| format!("Service unreachable: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
