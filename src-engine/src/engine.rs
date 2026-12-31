@@ -312,16 +312,6 @@ fn run_engine_loop(
             }
         } else {
             prev_pressed = false;
-            if prev_connected && virtual_slot.is_some_and(|s| s != 0) {
-                // Physical controller just disconnected/turned off; replug ViGEmBus so it claims Slot 0 (Player 1).
-                drop(vigem.take());
-                std::thread::sleep(Duration::from_millis(100));
-                let slots_now = xinput.connected_slots();
-                if let Ok(v) = VigemFeeder::connect() {
-                    vigem = Some(v);
-                    virtual_slot = detect_virtual_slot(&xinput, &slots_now);
-                }
-            }
         }
         prev_connected = connected_physical;
 

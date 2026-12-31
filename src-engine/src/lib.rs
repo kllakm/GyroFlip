@@ -56,33 +56,11 @@ pub struct ServiceStatusInfo {
     pub disabled: bool,
 }
 
-fn service_exe_path() -> Option<std::path::PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let svc = exe.parent()?.join("GyroFlipService.exe");
-    if svc.exists() {
-        Some(svc)
-    } else {
-        None
-    }
-}
-
 fn query_service_status_sync() -> ServiceStatusInfo {
-    let installed = service_exe_path().is_some();
-    if !installed {
-        return ServiceStatusInfo {
-            installed: false,
-            running: false,
-            disabled: false,
-        };
-    }
-
-    let cfg = load_config();
-    let running = is_service_reachable();
-
     ServiceStatusInfo {
-        installed,
-        running,
-        disabled: cfg.service_disabled,
+        installed: false,
+        running: false,
+        disabled: false,
     }
 }
 
@@ -413,39 +391,8 @@ async fn get_service_status() -> Result<ServiceStatusInfo, String> {
 }
 
 #[tauri::command]
-async fn set_background_service_enabled(enabled: bool) -> Result<ServiceStatusInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<ServiceStatusInfo, String> {
-        let mut cfg = load_config();
-        cfg.service_disabled = !enabled;
-        save_config(&cfg)?;
-
-        if enabled {
-            if let Some(svc) = service_exe_path() {
-                let svc_str = svc.to_string_lossy().to_string();
-                launch_elevated_detached(&svc_str)?;
-                for _ in 0..20 {
-                    if is_service_reachable() {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            }
-            let _ = Command::new("schtasks.exe")
-                .args(["/Change", "/TN", "GyroFlipBackground", "/ENABLE"])
-                .creation_flags(0x0800_0000)
-                .status();
-        } else {
-            let _ = send_request(&ServiceRequest::DisableService);
-            let _ = run_elevated_cmd(
-                "cmd.exe",
-                "/C schtasks.exe /Change /TN GyroFlipBackground /DISABLE & taskkill.exe /F /IM GyroFlipService.exe",
-            );
-            hidhide::restore_cloak_failsafe();
-        }
-        Ok(query_service_status_sync())
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+async fn set_background_service_enabled(_enabled: bool) -> Result<ServiceStatusInfo, String> {
+    Ok(query_service_status_sync())
 }
 
 #[tauri::command]

@@ -27,11 +27,6 @@ const PAYLOAD_APP: &[u8] = include_bytes!("../payload/GyroFlip.exe");
 const PAYLOAD_APP: &[u8] = &[];
 
 #[cfg(has_payload)]
-const PAYLOAD_SERVICE: &[u8] = include_bytes!("../payload/GyroFlipService.exe");
-#[cfg(not(has_payload))]
-const PAYLOAD_SERVICE: &[u8] = &[];
-
-#[cfg(has_payload)]
 const PAYLOAD_VIGEM: &[u8] = include_bytes!("../payload/ViGEmBusSetup_x64.msi");
 #[cfg(not(has_payload))]
 const PAYLOAD_VIGEM: &[u8] = &[];
@@ -417,7 +412,7 @@ fn start_install(
             .status();
         std::thread::sleep(std::time::Duration::from_millis(500));
 
-        update("install", 0.75, "Copying GyroFlip files & background engine...");
+        update("install", 0.75, "Copying GyroFlip files...");
         if let Err(e) = fs::create_dir_all(&install_dir) {
             fail(format!("Failed to create {}: {e}", install_dir.display()));
             return;
@@ -428,40 +423,7 @@ fn start_install(
             fail(format!("Failed to write GyroFlip.exe: {e}"));
             return;
         }
-
-        let svc_exe = install_dir.join("GyroFlipService.exe");
-        if let Err(e) = fs::write(&svc_exe, PAYLOAD_SERVICE) {
-            fail(format!("Failed to write GyroFlipService.exe: {e}"));
-            return;
-        }
-
-        update("install", 0.82, "Registering & starting GyroFlip background engine...");
-        let tr_arg = format!("\"{}\"", svc_exe.display());
-        let _ = Command::new("schtasks.exe")
-            .args([
-                "/Create",
-                "/TN",
-                "GyroFlipBackground",
-                "/TR",
-                &tr_arg,
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "HIGHEST",
-                "/IT",
-                "/F",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-
-        // Spawn directly in the current interactive desktop session (never Session 0)
-        if let Err(e) = Command::new(&svc_exe)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-        {
-            fail(format!("Failed to launch GyroFlipService.exe: {e}"));
-            return;
-        }
+        let _ = fs::remove_file(install_dir.join("GyroFlipService.exe"));
 
         if record.vigem_installed_by_gyroflip || record.hidhide_installed_by_gyroflip {
             let now_s = std::time::SystemTime::now()

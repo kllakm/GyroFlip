@@ -9,10 +9,6 @@ edition = "2021"
 name = "GyroFlip"
 path = "src/main.rs"
 
-[[bin]]
-name = "GyroFlipService"
-path = "src/service_main.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
