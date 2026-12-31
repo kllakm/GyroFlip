@@ -27,11 +27,6 @@ const PAYLOAD_APP: &[u8] = include_bytes!("../payload/GyroFlip.exe");
 const PAYLOAD_APP: &[u8] = &[];
 
 #[cfg(has_payload)]
-const PAYLOAD_SERVICE: &[u8] = include_bytes!("../payload/GyroFlipService.exe");
-#[cfg(not(has_payload))]
-const PAYLOAD_SERVICE: &[u8] = &[];
-
-#[cfg(has_payload)]
 const PAYLOAD_VIGEM: &[u8] = include_bytes!("../payload/ViGEmBusSetup_x64.msi");
 #[cfg(not(has_payload))]
 const PAYLOAD_VIGEM: &[u8] = &[];
@@ -195,19 +190,39 @@ fn register_uninstall_entry(install_dir: &Path) {
 }
 
 fn set_autostart(app_exe: &Path, enable: bool) {
+    // Clean up legacy HKCU Run value
     unsafe {
         let subkey = to_wide_null(r"Software\Microsoft\Windows\CurrentVersion\Run");
         let val_name = to_wide_null("GyroFlip");
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_WRITE, &mut hkey).is_ok()
         {
-            if enable {
-                set_reg_sz(hkey, "GyroFlip", &format!("\"{}\" --minimized", app_exe.display()));
-            } else {
-                let _ = RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr()));
-            }
+            let _ = RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr()));
             let _ = RegCloseKey(hkey);
         }
+    }
+    if enable {
+        let tr = format!("\"{}\" --minimized", app_exe.display());
+        let _ = Command::new("schtasks.exe")
+            .args([
+                "/Create",
+                "/TN",
+                "GyroFlip",
+                "/TR",
+                &tr,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/F",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    } else {
+        let _ = Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", "GyroFlip", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
     }
 }
 
@@ -369,10 +384,14 @@ fn start_install(
             }
         }
 
-        // Step 2: Install Application Files
+        // Step 2: Install Application Files (clean up any legacy GyroFlipService if present)
         update("install", 0.65, "Stopping any running GyroFlip instance...");
         let _ = Command::new("sc.exe")
             .args(["stop", "GyroFlipService"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("sc.exe")
+            .args(["delete", "GyroFlipService"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = Command::new("taskkill.exe")
@@ -396,35 +415,7 @@ fn start_install(
             fail(format!("Failed to write GyroFlip.exe: {e}"));
             return;
         }
-
-        let svc_exe = install_dir.join("GyroFlipService.exe");
-        if !PAYLOAD_SERVICE.is_empty() {
-            if let Err(e) = fs::write(&svc_exe, PAYLOAD_SERVICE) {
-                fail(format!("Failed to write GyroFlipService.exe: {e}"));
-                return;
-            }
-            let _ = Command::new("sc.exe")
-                .args(["delete", "GyroFlipService"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            let _ = Command::new("sc.exe")
-                .args([
-                    "create",
-                    "GyroFlipService",
-                    &format!("binPath= \"{}\"", svc_exe.display()),
-                    "start=",
-                    "auto",
-                    "DisplayName=",
-                    "GyroFlip Background Service",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-            let _ = Command::new("sc.exe")
-                .args(["start", "GyroFlipService"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-        }
+        let _ = fs::remove_file(install_dir.join("GyroFlipService.exe"));
 
         if record.vigem_installed_by_gyroflip || record.hidhide_installed_by_gyroflip {
             let now_s = std::time::SystemTime::now()

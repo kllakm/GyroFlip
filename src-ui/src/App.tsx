@@ -23,7 +23,6 @@ import {
   AppConfig,
   CalibrationStatus,
   EngineTelemetry,
-  ServiceStatusInfo,
 } from './types';
 
 type TabId = 'activation' | 'calibration' | 'monitor' | 'system';
@@ -100,13 +99,6 @@ export function App() {
   const [installingVigem, setInstallingVigem] = useState<boolean>(false);
   const [vigemMsg, setVigemMsg] = useState<string | null>(null);
   const [hidhideDiag, setHidhideDiag] = useState<string | null>(null);
-  const [serviceStatus, setServiceStatus] = useState<ServiceStatusInfo>({
-    installed: false,
-    running: false,
-    disabled: false,
-  });
-  const [togglingService, setTogglingService] = useState<boolean>(false);
-  const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
   const [rebootPending, setRebootPending] = useState<boolean>(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [onboardingStep, setOnboardingStep] = useState<number>(0);
@@ -126,7 +118,6 @@ export function App() {
       })
       .catch(() => {});
     invoke<boolean>('check_hidhide_status').then(setHidhideAvailable).catch(() => {});
-    invoke<ServiceStatusInfo>('get_service_status').then(setServiceStatus).catch(() => {});
     invoke<boolean>('check_reboot_pending').then(setRebootPending).catch(() => {});
 
     const unlistenToggle = listen<boolean>('gyroflip://toggled', (ev) => {
@@ -527,10 +518,7 @@ export function App() {
       )}
 
       {/* Main Content Area with Left Curved Mode Rail */}
-      {(() => {
-        const serviceLocked = serviceStatus.installed && !serviceStatus.running;
-        return (
-          <div className={`flex-1 relative flex items-center justify-center px-6 overflow-hidden ${serviceLocked ? 'opacity-50 pointer-events-none' : ''}`}>
+      <div className="flex-1 relative flex items-center justify-center px-6 overflow-hidden">
         {/* Left Floating Mode Rail */}
         <div
           title={
@@ -703,49 +691,8 @@ export function App() {
         )}
 
         {activeTab === 'system' && (
-          <div className="w-full max-w-lg pl-16 flex flex-col gap-3 pointer-events-auto opacity-100">
+          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
             <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3 text-xs">
-              {serviceStatus.installed && (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-medium text-[#EAECEF]">Background Service</div>
-                      <div className="text-[#7F8691] text-[11px]">
-                        {serviceStatus.running
-                          ? 'Active from boot • turn off to restore native Vader 5 Pro'
-                          : 'Turned off • turn on to re-enable GyroFlip'}
-                      </div>
-                    </div>
-                    <button
-                      onClick={async () => {
-                        setTogglingService(true);
-                        try {
-                          const next = !serviceStatus.running;
-                          const st = await invoke<ServiceStatusInfo>('set_background_service_enabled', {
-                            enable: next,
-                          });
-                          setServiceStatus(st);
-                          if (!next) {
-                            setServiceStoppedModal(true);
-                          }
-                        } finally {
-                          setTogglingService(false);
-                        }
-                      }}
-                      disabled={togglingService}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        serviceStatus.running
-                          ? 'bg-[#2A2E35] hover:bg-rose-600/80 text-[#EAECEF]'
-                          : 'bg-[#1E90FF] hover:bg-[#298CFF] text-white'
-                      }`}
-                    >
-                      {togglingService && <Loader2 className="w-3 h-3 animate-spin" />}
-                      {serviceStatus.running ? 'Turn Off' : 'Turn On'}
-                    </button>
-                  </div>
-                  <div className="h-px bg-white/5" />
-                </>
-              )}
               <div className="flex items-center justify-between gap-3">
                 <label className="flex-1 flex items-center justify-between cursor-pointer">
                   <div>
@@ -904,9 +851,7 @@ export function App() {
             </div>
           </div>
         )}
-          </div>
-        );
-      })()}
+      </div>
 
       {/* First-Run Onboarding Overlay */}
       {showOnboarding && (
@@ -916,27 +861,6 @@ export function App() {
           calibrated={config.calibration.calibrated}
           onComplete={finishOnboarding}
         />
-      )}
-
-      {/* Service Stopped Restart Modal */}
-      {serviceStoppedModal && (
-        <div className="absolute inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-8">
-          <div className="w-full max-w-sm pill-surface rounded-2xl p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
-            <AlertCircle className="w-8 h-8 text-[#298CFF]" />
-            <div className="space-y-1.5">
-              <h3 className="text-sm font-semibold text-[#EAECEF]">Background Service Turned Off</h3>
-              <p className="text-xs text-[#7F8691] leading-relaxed">
-                Controller cloaking has been disabled. Please restart Steam or any open games (or restart your PC) to restore native Vader 5 Pro detection.
-              </p>
-            </div>
-            <button
-              onClick={() => setServiceStoppedModal(false)}
-              className="w-full py-2 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white cursor-pointer"
-            >
-              Got It
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Full-App-View Guided Calibration Wizard Overlay */}

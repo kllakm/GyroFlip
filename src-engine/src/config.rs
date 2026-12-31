@@ -112,13 +112,6 @@ impl Default for AppConfig {
 }
 
 pub fn config_dir() -> PathBuf {
-    // Use ProgramData\GyroFlip so LocalSystem service and user UI share one config
-    if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) {
-        let dir = pd.join("GyroFlip");
-        if dir.exists() || fs::create_dir_all(&dir).is_ok() {
-            return dir;
-        }
-    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -158,48 +151,10 @@ const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "GyroFlip";
 
 pub fn set_start_with_windows(enable: bool) -> Result<(), String> {
-    unsafe {
-        let subkey = to_wide_null(RUN_SUBKEY);
-        let value_name = to_wide_null(RUN_VALUE);
-        let mut hkey = HKEY::default();
-        let status = RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(subkey.as_ptr()),
-            0,
-            KEY_SET_VALUE | KEY_READ,
-            &mut hkey,
-        );
-        if status.is_err() {
-            return Err(format!("RegOpenKeyExW failed: {:?}", status));
-        }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-        let res = if enable {
-            let exe = std::env::current_exe()
-                .map_err(|e| format!("current_exe failed: {e}"))?;
-            let cmd = format!("\"{}\" --minimized", exe.display());
-            let wide = to_wide_null(&cmd);
-            let byte_len = (wide.len() * 2) as u32;
-            let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, byte_len as usize);
-            RegSetValueExW(hkey, PCWSTR(value_name.as_ptr()), 0, REG_SZ, Some(bytes))
-        } else {
-            let del = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
-            // Ignore ERROR_FILE_NOT_FOUND (2) if already absent
-            if del.0 == 2 {
-                windows::Win32::Foundation::ERROR_SUCCESS
-            } else {
-                del
-            }
-        };
-
-        let _ = RegCloseKey(hkey);
-        if res.is_err() {
-            return Err(format!("Registry update failed: {:?}", res));
-        }
-        Ok(())
-    }
-}
-
-pub fn is_start_with_windows_enabled() -> bool {
+    // Clean up any legacy HKCU Run value
     unsafe {
         let subkey = to_wide_null(RUN_SUBKEY);
         let value_name = to_wide_null(RUN_VALUE);
@@ -208,24 +163,55 @@ pub fn is_start_with_windows_enabled() -> bool {
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
             0,
-            KEY_READ,
+            KEY_SET_VALUE | KEY_READ,
             &mut hkey,
         )
-        .is_err()
+        .is_ok()
         {
-            return false;
+            let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
+            let _ = RegCloseKey(hkey);
         }
-        let mut len = 0u32;
-        let exists = RegQueryValueExW(
-            hkey,
-            PCWSTR(value_name.as_ptr()),
-            None,
-            None,
-            None,
-            Some(&mut len),
-        )
-        .is_ok();
-        let _ = RegCloseKey(hkey);
-        exists
     }
+
+    if enable {
+        let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
+        let tr = format!("\"{}\" --minimized", exe.display());
+        let out = std::process::Command::new("schtasks.exe")
+            .args([
+                "/Create",
+                "/TN",
+                "GyroFlip",
+                "/TR",
+                &tr,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/F",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("schtasks failed: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Failed to create autostart task: {err}"));
+        }
+    } else {
+        let _ = std::process::Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", "GyroFlip", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    Ok(())
+}
+
+pub fn is_start_with_windows_enabled() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("schtasks.exe")
+        .args(["/Query", "/TN", "GyroFlip"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
