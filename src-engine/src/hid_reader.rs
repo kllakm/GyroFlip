@@ -34,6 +34,7 @@ pub struct HidDeviceInfo {
 
 pub struct HidStream {
     pub info: HidDeviceInfo,
+    pub disconnected: bool,
     handle: HANDLE,
     event: HANDLE,
     overlapped: OVERLAPPED,
@@ -226,6 +227,7 @@ impl HidStream {
             let buf_len = info.input_report_len.max(64);
             Ok(Self {
                 info,
+                disconnected: false,
                 handle,
                 event,
                 overlapped,
@@ -282,6 +284,7 @@ impl HidStream {
                         if err == ERROR_IO_PENDING {
                             self.pending = true;
                         } else {
+                            self.disconnected = true;
                             break;
                         }
                     }

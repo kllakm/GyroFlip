@@ -109,25 +109,37 @@ impl Drop for TimerPeriodGuard {
 }
 
 /// Mouse-like gyro response curve:
-/// 1) Lifts small gyro movements past typical game inner stick deadzones (~11%) so fine
-///    micro-aim registers immediately like a mouse.
-/// 2) Scales fast flicks progressively up to ~2.4x for quick 180-degree turns.
+/// 1) Zero-deadzone micro-aim: lifts even tiny movements (> 25) past typical game inner
+///    stick deadzones (~16%, 5200) so fine adjustments register immediately like a mouse.
+/// 2) Steep acceleration above 18% deflection so quick wrist flicks hit max turn speed right away.
 fn apply_mouse_like_gyro(val: i32) -> i32 {
     let abs = val.abs() as f64;
-    if abs <= 150.0 {
+    if abs <= 25.0 {
         return 0;
     }
     let sign = if val >= 0 { 1.0 } else { -1.0 };
     let norm = (abs / 32767.0).min(1.0);
-    let anti_dz = 3600.0;
-    // Sub-linear lift for fine control + progressive boost at higher angular velocity
-    let curved = if norm < 0.25 {
-        anti_dz + (32767.0 - anti_dz) * (norm * 1.35).powf(0.78)
+    let anti_dz = 5200.0;
+    let curved = if norm < 0.18 {
+        anti_dz + (32767.0 - anti_dz) * (norm / 0.18).powf(0.75) * 0.42
     } else {
-        let boost = 1.0 + 1.35 * ((norm - 0.25) / 0.75).powf(1.25);
-        (anti_dz + (32767.0 - anti_dz) * (norm * 1.35).min(1.0)) * boost
+        let fast = ((norm - 0.18) / 0.82).powf(0.85);
+        anti_dz + (32767.0 - anti_dz) * (0.42 + 0.58 * (fast * 1.45).min(1.0))
     };
     ((sign * curved).round() as i32).clamp(-32768, 32767)
+}
+
+fn restart_cloaked_xinput_nodes(hidden_instances: &[String]) {
+    use std::os::windows::process::CommandExt;
+    for inst in hidden_instances {
+        let upper = inst.to_ascii_uppercase();
+        if upper.contains("&IG_00") || upper.contains("&MI_00") {
+            let _ = std::process::Command::new("pnputil.exe")
+                .args(["/restart-device", inst])
+                .creation_flags(0x0800_0000)
+                .status();
+        }
+    }
 }
 
 fn detect_virtual_slot(xinput: &XInputPoller, slots_before: &[bool; 4]) -> Option<u32> {
@@ -162,11 +174,13 @@ fn run_engine_loop(
 
     // Engage HidHide cloak BEFORE plugging in ViGEmBus so only physical controllers are hidden.
     let mut hidhide_active = false;
+    let mut hidden_list: Vec<String> = Vec::new();
     let mut prev_connected = false;
     if config.lock().auto_hidhide {
         let hint = config.lock().space_station_path.clone();
         if let Ok(hidden) = hidhide::engage_cloak(&hint) {
             hidhide_active = !hidden.is_empty();
+            hidden_list = hidden;
         }
     }
 
@@ -187,6 +201,19 @@ fn run_engine_loop(
     } else {
         None
     };
+
+    // If the physical controller already held Slot 0 before HidHide cloaked it,
+    // atomically restart the cloaked XInput node (never disables) so ViGEmBus claims Slot 0 (Player 1).
+    if hidhide_active && virtual_slot.is_some_and(|s| s != 0) && !hidden_list.is_empty() {
+        drop(vigem.take());
+        restart_cloaked_xinput_nodes(&hidden_list);
+        std::thread::sleep(Duration::from_millis(250));
+        let slots_retry = xinput.connected_slots();
+        if let Ok(v) = VigemFeeder::connect() {
+            vigem = Some(v);
+            virtual_slot = detect_virtual_slot(&xinput, &slots_retry);
+        }
+    }
 
     let mut hid_stream: Option<HidStream> = None;
     let mut last_hid_attempt = Instant::now() - Duration::from_secs(10);
@@ -231,6 +258,7 @@ fn run_engine_loop(
 
         // Poll vendor HID for raw right thumbstick Y
         let mut hid_connected = false;
+        let mut drop_hid = false;
         if let Some(stream) = hid_stream.as_mut() {
             hid_connected = true;
             if let Some(report) = stream.poll_latest() {
@@ -238,6 +266,13 @@ fn run_engine_loop(
                     last_raw_stick_y = norm;
                 }
             }
+            if stream.disconnected {
+                drop_hid = true;
+            }
+        }
+        if drop_hid {
+            hid_stream = None;
+            hid_connected = false;
         }
 
         // Poll physical XInput slot (auto-excluding ViGEm virtual slot)
@@ -279,7 +314,7 @@ fn run_engine_loop(
                 let comb_i32 = combined_ry as i32;
                 let raw_i32 = last_raw_stick_y as i32;
                 let raw_gyro = comb_i32 - raw_i32;
-                gyro_y = if raw_gyro.abs() < 120 { 0 } else { raw_gyro };
+                gyro_y = if raw_gyro.abs() < 25 { 0 } else { raw_gyro };
 
                 let effective_gyro_y = if cfg.enabled && cfg.mouse_like_gyro && activation_active {
                     apply_mouse_like_gyro(gyro_y)
