@@ -3,6 +3,7 @@ pub mod config;
 pub mod engine;
 pub mod hid_reader;
 pub mod hidhide;
+pub mod service_ipc;
 pub mod vigem;
 pub mod xinput;
 
@@ -12,8 +13,10 @@ use crate::config::{
     ActivationInput, ActivationMode, AppConfig,
 };
 use crate::engine::{EngineHandle, EngineTelemetry};
+use crate::service_ipc::{is_service_reachable, send_request, ServiceRequest, ServiceResponse};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{
     image::Image,
@@ -46,8 +49,90 @@ struct TrayMenuHandles {
     autostart: CheckMenuItem<tauri::Wry>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ServiceStatusInfo {
+    pub installed: bool,
+    pub running: bool,
+    pub disabled: bool,
+}
+
+fn query_service_status_sync() -> ServiceStatusInfo {
+    let q_out = Command::new("sc.exe")
+        .args(["query", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output();
+
+    let (installed, running_sc) = match q_out {
+        Ok(o) => {
+            let stdout = String::from_utf8_lossy(&o.stdout);
+            let exists = o.status.success() && !stdout.contains("1060");
+            let is_running = stdout.contains("RUNNING");
+            (exists, is_running)
+        }
+        Err(_) => (false, false),
+    };
+
+    if !installed {
+        return ServiceStatusInfo {
+            installed: false,
+            running: false,
+            disabled: false,
+        };
+    }
+
+    let disabled = Command::new("sc.exe")
+        .args(["qc", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("DISABLED"))
+        .unwrap_or(false);
+
+    let running = running_sc || is_service_reachable();
+
+    ServiceStatusInfo {
+        installed,
+        running,
+        disabled,
+    }
+}
+
+fn run_elevated_cmd(exe: &str, args: &str) -> Result<(), String> {
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file: Vec<u16> = format!("{exe}\0").encode_utf16().collect();
+    let params: Vec<u16> = format!("{args}\0").encode_utf16().collect();
+    let mut exit_code: u32 = 1;
+    unsafe {
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(params.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut sei)
+            .map_err(|e| format!("Administrator permission cancelled or failed: {e}"))?;
+        if !sei.hProcess.is_invalid() {
+            WaitForSingleObject(sei.hProcess, INFINITE);
+            let _ = windows::Win32::System::Threading::GetExitCodeProcess(
+                sei.hProcess,
+                &mut exit_code,
+            );
+            let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+        }
+    }
+    if exit_code == 0 {
+        Ok(())
+    } else {
+        Err(format!("Command exited with code {exit_code}"))
+    }
+}
+
 struct AppState {
-    engine: Arc<EngineHandle>,
+    engine: Option<Arc<EngineHandle>>,
+    minimize_to_tray: AtomicBool,
+    service_installed: AtomicBool,
     tray: parking_lot::Mutex<Option<TrayMenuHandles>>,
 }
 
@@ -65,100 +150,283 @@ fn sync_tray_menu(state: &AppState, cfg: &AppConfig) {
 }
 
 #[tauri::command]
-fn get_config(state: State<'_, AppState>) -> AppConfig {
-    let mut cfg = state.engine.config.lock().clone();
+async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    if let Some(ref eng) = state.engine {
+        let mut cfg = eng.config.lock().clone();
+        cfg.start_with_windows = is_start_with_windows_enabled();
+        state.minimize_to_tray.store(cfg.minimize_to_tray, Ordering::Relaxed);
+        return Ok(cfg);
+    }
+
+    let mut cfg = tauri::async_runtime::spawn_blocking(|| match send_request(&ServiceRequest::GetConfig) {
+        Ok(ServiceResponse::Config(c)) => c,
+        _ => load_config(),
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?;
+
     cfg.start_with_windows = is_start_with_windows_enabled();
-    cfg
+    state.minimize_to_tray.store(cfg.minimize_to_tray, Ordering::Relaxed);
+    Ok(cfg)
 }
 
 #[tauri::command]
-fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<AppConfig, String> {
+async fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<AppConfig, String> {
     if new_config.start_with_windows != is_start_with_windows_enabled() {
         set_start_with_windows(new_config.start_with_windows)?;
     }
-    save_config(&new_config)?;
-    *state.engine.config.lock() = new_config.clone();
-    sync_tray_menu(&state, &new_config);
-    Ok(new_config)
+    state
+        .minimize_to_tray
+        .store(new_config.minimize_to_tray, Ordering::Relaxed);
+
+    if let Some(ref eng) = state.engine {
+        save_config(&new_config)?;
+        *eng.config.lock() = new_config.clone();
+        sync_tray_menu(&state, &new_config);
+        return Ok(new_config);
+    }
+
+    let cfg_clone = new_config.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        match send_request(&ServiceRequest::UpdateConfig(cfg_clone.clone())) {
+            Ok(ServiceResponse::Config(c)) => Ok(c),
+            Ok(ServiceResponse::Err(e)) => Err(e),
+            _ => {
+                save_config(&cfg_clone)?;
+                Ok(cfg_clone)
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
+
+    sync_tray_menu(&state, &res);
+    Ok(res)
 }
 
 #[tauri::command]
-fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
-    let current = state.engine.config.lock().clone();
-    let mut def = AppConfig::default();
-    def.calibration = current.calibration;
-    def.onboarding_completed = current.onboarding_completed;
+async fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    if let Some(ref eng) = state.engine {
+        let current = eng.config.lock().clone();
+        let mut def = AppConfig::default();
+        def.calibration = current.calibration;
+        def.onboarding_completed = current.onboarding_completed;
+        def.start_with_windows = is_start_with_windows_enabled();
+        save_config(&def)?;
+        *eng.config.lock() = def.clone();
+        state.minimize_to_tray.store(def.minimize_to_tray, Ordering::Relaxed);
+        sync_tray_menu(&state, &def);
+        return Ok(def);
+    }
+
+    let mut def = tauri::async_runtime::spawn_blocking(|| {
+        match send_request(&ServiceRequest::ResetDefaults) {
+            Ok(ServiceResponse::Config(c)) => Ok(c),
+            Ok(ServiceResponse::Err(e)) => Err(e),
+            Err(e) => Err(e),
+            _ => Err("Unexpected response from service".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
+
     def.start_with_windows = is_start_with_windows_enabled();
-    save_config(&def)?;
-    *state.engine.config.lock() = def.clone();
+    state.minimize_to_tray.store(def.minimize_to_tray, Ordering::Relaxed);
     sync_tray_menu(&state, &def);
     Ok(def)
 }
 
 #[tauri::command]
-fn get_telemetry(state: State<'_, AppState>) -> EngineTelemetry {
-    state.engine.telemetry.lock().clone()
+async fn get_telemetry(state: State<'_, AppState>) -> Result<EngineTelemetry, String> {
+    if let Some(ref eng) = state.engine {
+        return Ok(eng.telemetry.lock().clone());
+    }
+
+    tauri::async_runtime::spawn_blocking(|| match send_request(&ServiceRequest::GetTelemetry) {
+        Ok(ServiceResponse::Telemetry(t)) => Ok(t),
+        _ => Ok(EngineTelemetry {
+            status_text: "Background service stopped".to_string(),
+            ..Default::default()
+        }),
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
-fn start_calibration_center(state: State<'_, AppState>) {
-    state.engine.calibration.start_center_capture();
+async fn start_calibration_center(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(ref eng) = state.engine {
+        eng.calibration.start_center_capture();
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = send_request(&ServiceRequest::StartCalCenter);
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
-fn start_calibration_up(state: State<'_, AppState>) {
-    let cfg_arc = state.engine.config.clone();
-    state.engine.calibration.start_up_capture(move |cal| {
-        let mut cfg = cfg_arc.lock();
-        cfg.calibration = cal;
-        let _ = save_config(&cfg);
-    });
+async fn start_calibration_up(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(ref eng) = state.engine {
+        let cfg_arc = eng.config.clone();
+        eng.calibration.start_up_capture(move |cal| {
+            let mut cfg = cfg_arc.lock();
+            cfg.calibration = cal;
+            let _ = save_config(&cfg);
+        });
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = send_request(&ServiceRequest::StartCalUp);
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
-fn get_calibration_status(state: State<'_, AppState>) -> CalibrationStatus {
-    state.engine.calibration.status.lock().clone()
+async fn get_calibration_status(state: State<'_, AppState>) -> Result<CalibrationStatus, String> {
+    if let Some(ref eng) = state.engine {
+        return Ok(eng.calibration.status.lock().clone());
+    }
+    tauri::async_runtime::spawn_blocking(|| match send_request(&ServiceRequest::GetCalStatus) {
+        Ok(ServiceResponse::CalStatus(s)) => s,
+        _ => CalibrationStatus::default(),
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
-fn reset_calibration(state: State<'_, AppState>) {
-    *state.engine.calibration.status.lock() = CalibrationStatus::default();
+async fn reset_calibration(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(ref eng) = state.engine {
+        *eng.calibration.status.lock() = CalibrationStatus::default();
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = send_request(&ServiceRequest::ResetCal);
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
-fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
-        cfg.enabled = !cfg.enabled;
-        save_config(&cfg)?;
-        cfg.clone()
-    };
-    sync_tray_menu(&state, &cfg);
-    Ok(cfg.enabled)
+async fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    if let Some(ref eng) = state.engine {
+        let cfg = {
+            let mut cfg = eng.config.lock();
+            cfg.enabled = !cfg.enabled;
+            save_config(&cfg)?;
+            cfg.clone()
+        };
+        sync_tray_menu(&state, &cfg);
+        return Ok(cfg.enabled);
+    }
+
+    let enabled = tauri::async_runtime::spawn_blocking(|| {
+        match send_request(&ServiceRequest::ToggleEnabled) {
+            Ok(ServiceResponse::Bool(b)) => Ok(b),
+            Ok(ServiceResponse::Err(e)) => Err(e),
+            Err(e) => Err(e),
+            _ => Err("Unexpected response from service".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
+
+    if let Some(tray) = state.tray.lock().as_ref() {
+        let _ = tray.enabled.set_checked(enabled);
+    }
+    Ok(enabled)
 }
 
 #[tauri::command]
-fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
-        cfg.activation_input = input;
-        save_config(&cfg)?;
-        cfg.clone()
-    };
+async fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
+    if let Some(ref eng) = state.engine {
+        let cfg = {
+            let mut cfg = eng.config.lock();
+            cfg.activation_input = input;
+            save_config(&cfg)?;
+            cfg.clone()
+        };
+        sync_tray_menu(&state, &cfg);
+        return Ok(cfg);
+    }
+
+    let cfg = tauri::async_runtime::spawn_blocking(move || {
+        match send_request(&ServiceRequest::SetActivationInput(input)) {
+            Ok(ServiceResponse::Config(c)) => Ok(c),
+            Ok(ServiceResponse::Err(e)) => Err(e),
+            Err(e) => Err(e),
+            _ => Err("Unexpected response from service".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
 }
 
 #[tauri::command]
-fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
-        cfg.activation_mode = mode;
-        save_config(&cfg)?;
-        cfg.clone()
-    };
+async fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
+    if let Some(ref eng) = state.engine {
+        let cfg = {
+            let mut cfg = eng.config.lock();
+            cfg.activation_mode = mode;
+            save_config(&cfg)?;
+            cfg.clone()
+        };
+        sync_tray_menu(&state, &cfg);
+        return Ok(cfg);
+    }
+
+    let cfg = tauri::async_runtime::spawn_blocking(move || {
+        match send_request(&ServiceRequest::SetActivationMode(mode)) {
+            Ok(ServiceResponse::Config(c)) => Ok(c),
+            Ok(ServiceResponse::Err(e)) => Err(e),
+            Err(e) => Err(e),
+            _ => Err("Unexpected response from service".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
+}
+
+#[tauri::command]
+async fn get_service_status() -> Result<ServiceStatusInfo, String> {
+    tauri::async_runtime::spawn_blocking(query_service_status_sync)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+#[tauri::command]
+async fn set_background_service_enabled(enabled: bool) -> Result<ServiceStatusInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ServiceStatusInfo, String> {
+        if enabled {
+            run_elevated_cmd(
+                "cmd.exe",
+                "/C sc.exe config GyroFlipService start= auto && sc.exe start GyroFlipService",
+            )?;
+            for _ in 0..20 {
+                if is_service_reachable() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        } else {
+            let _ = send_request(&ServiceRequest::DisableService);
+            run_elevated_cmd(
+                "cmd.exe",
+                "/C sc.exe stop GyroFlipService & sc.exe config GyroFlipService start= disabled",
+            )?;
+            hidhide::restore_cloak_failsafe();
+        }
+        Ok(query_service_status_sync())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -167,8 +435,16 @@ fn check_hidhide_status() -> bool {
 }
 
 #[tauri::command]
-fn get_hidhide_diagnostics() -> String {
-    hidhide::get_diagnostics()
+async fn get_hidhide_diagnostics(state: State<'_, AppState>) -> Result<String, String> {
+    if state.engine.is_some() {
+        return Ok(hidhide::get_diagnostics());
+    }
+    tauri::async_runtime::spawn_blocking(|| match send_request(&ServiceRequest::GetHidHideDiag) {
+        Ok(ServiceResponse::Text(s)) => s,
+        _ => hidhide::get_diagnostics(),
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
@@ -227,8 +503,13 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
     }
 
     let (hint, auto_cloak) = {
-        let c = state.engine.config.lock();
-        (c.space_station_path.clone(), c.auto_hidhide)
+        if let Some(ref eng) = state.engine {
+            let c = eng.config.lock();
+            (c.space_station_path.clone(), c.auto_hidhide)
+        } else {
+            let c = load_config();
+            (c.space_station_path, c.auto_hidhide)
+        }
     };
 
     tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
@@ -411,7 +692,7 @@ unsafe extern "system" fn hidden_wnd_proc(
     }
 }
 
-fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) {
+fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Option<Arc<EngineHandle>>) {
     std::thread::spawn(move || unsafe {
         let class_name: Vec<u16> = "GyroFlipHiddenMsgClass\0".encode_utf16().collect();
         let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
@@ -446,11 +727,17 @@ fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_TOGGLE_ID {
-                let enabled = {
-                    let mut cfg = engine.config.lock();
+                let enabled = if let Some(ref eng) = engine {
+                    let mut cfg = eng.config.lock();
                     cfg.enabled = !cfg.enabled;
                     let _ = save_config(&cfg);
                     cfg.enabled
+                } else if let Ok(ServiceResponse::Bool(b)) =
+                    send_request(&ServiceRequest::ToggleEnabled)
+                {
+                    b
+                } else {
+                    continue;
                 };
                 if let Some(tray) = app.state::<AppState>().tray.lock().as_ref() {
                     let _ = tray.enabled.set_checked(enabled);
@@ -472,21 +759,25 @@ fn build_tray_icon() -> Image<'static> {
 }
 
 pub fn run() {
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        hidhide::restore_cloak_failsafe();
-        default_hook(info);
-    }));
-
-    unsafe {
-        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
-    }
-
+    let svc_status = query_service_status_sync();
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let mut cfg = load_config();
     cfg.start_with_windows = is_start_with_windows_enabled();
 
-    let engine = Arc::new(EngineHandle::start(cfg.clone()));
+    let engine: Option<Arc<EngineHandle>> = if svc_status.installed {
+        None
+    } else {
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            hidhide::restore_cloak_failsafe();
+            default_hook(info);
+        }));
+
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+        }
+        Some(Arc::new(EngineHandle::start(cfg.clone())))
+    };
 
     let engine_for_tray = engine.clone();
     let engine_for_hotkey = engine.clone();
@@ -495,6 +786,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             engine: engine.clone(),
+            minimize_to_tray: AtomicBool::new(cfg.minimize_to_tray),
+            service_installed: AtomicBool::new(svc_status.installed),
             tray: parking_lot::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -514,6 +807,8 @@ pub fn run() {
             check_reboot_pending,
             install_hidhide,
             install_vigem,
+            get_service_status,
+            set_background_service_enabled,
         ])
         .setup(move |app| {
             if let Some(win) = app.get_webview_window("main") {
@@ -635,43 +930,95 @@ pub fn run() {
                             }
                         }
                         "enabled" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.enabled = !c.enabled;
-                            let _ = save_config(&c);
-                            let _ = enabled_ref.set_checked(c.enabled);
-                            let _ = app.emit("gyroflip://toggled", c.enabled);
+                            let next_enabled = if let Some(ref eng) = engine_for_tray {
+                                let mut c = eng.config.lock();
+                                c.enabled = !c.enabled;
+                                let _ = save_config(&c);
+                                Some(c.enabled)
+                            } else if let Ok(ServiceResponse::Bool(b)) =
+                                send_request(&ServiceRequest::ToggleEnabled)
+                            {
+                                Some(b)
+                            } else {
+                                None
+                            };
+                            if let Some(enabled) = next_enabled {
+                                let _ = enabled_ref.set_checked(enabled);
+                                let _ = app.emit("gyroflip://toggled", enabled);
+                            }
                         }
                         "mode_always" => {
-                            let mut c = engine_for_tray.config.lock();
-                            let next_always = c.activation_input != ActivationInput::Always;
-                            c.activation_input = if next_always {
-                                ActivationInput::Always
+                            let next_cfg = if let Some(ref eng) = engine_for_tray {
+                                let mut c = eng.config.lock();
+                                let next_always = c.activation_input != ActivationInput::Always;
+                                c.activation_input = if next_always {
+                                    ActivationInput::Always
+                                } else {
+                                    ActivationInput::Lt
+                                };
+                                let _ = save_config(&c);
+                                Some(c.clone())
                             } else {
-                                ActivationInput::Lt
+                                let cur = match send_request(&ServiceRequest::GetConfig) {
+                                    Ok(ServiceResponse::Config(c)) => c,
+                                    _ => load_config(),
+                                };
+                                let next_always = cur.activation_input != ActivationInput::Always;
+                                let next_in = if next_always {
+                                    ActivationInput::Always
+                                } else {
+                                    ActivationInput::Lt
+                                };
+                                match send_request(&ServiceRequest::SetActivationInput(next_in)) {
+                                    Ok(ServiceResponse::Config(c)) => Some(c),
+                                    _ => None,
+                                }
                             };
-                            let _ = save_config(&c);
-                            let _ = always_ref.set_checked(next_always);
-                            let _ = hold_ref.set_enabled(!next_always);
-                            let _ = toggle_ref.set_enabled(!next_always);
-                            let _ = hold_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Hold);
-                            let _ = toggle_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Toggle);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            if let Some(c) = next_cfg {
+                                let next_always = c.activation_input == ActivationInput::Always;
+                                let _ = always_ref.set_checked(next_always);
+                                let _ = hold_ref.set_enabled(!next_always);
+                                let _ = toggle_ref.set_enabled(!next_always);
+                                let _ = hold_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Hold);
+                                let _ = toggle_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Toggle);
+                                let _ = app.emit("gyroflip://config_changed", c);
+                            }
                         }
                         "mode_hold" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.activation_mode = ActivationMode::Hold;
-                            let _ = save_config(&c);
-                            let _ = hold_ref.set_checked(true);
-                            let _ = toggle_ref.set_checked(false);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            let next_cfg = if let Some(ref eng) = engine_for_tray {
+                                let mut c = eng.config.lock();
+                                c.activation_mode = ActivationMode::Hold;
+                                let _ = save_config(&c);
+                                Some(c.clone())
+                            } else {
+                                match send_request(&ServiceRequest::SetActivationMode(ActivationMode::Hold)) {
+                                    Ok(ServiceResponse::Config(c)) => Some(c),
+                                    _ => None,
+                                }
+                            };
+                            if let Some(c) = next_cfg {
+                                let _ = hold_ref.set_checked(true);
+                                let _ = toggle_ref.set_checked(false);
+                                let _ = app.emit("gyroflip://config_changed", c);
+                            }
                         }
                         "mode_toggle" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.activation_mode = ActivationMode::Toggle;
-                            let _ = save_config(&c);
-                            let _ = hold_ref.set_checked(false);
-                            let _ = toggle_ref.set_checked(true);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            let next_cfg = if let Some(ref eng) = engine_for_tray {
+                                let mut c = eng.config.lock();
+                                c.activation_mode = ActivationMode::Toggle;
+                                let _ = save_config(&c);
+                                Some(c.clone())
+                            } else {
+                                match send_request(&ServiceRequest::SetActivationMode(ActivationMode::Toggle)) {
+                                    Ok(ServiceResponse::Config(c)) => Some(c),
+                                    _ => None,
+                                }
+                            };
+                            if let Some(c) = next_cfg {
+                                let _ = hold_ref.set_checked(false);
+                                let _ = toggle_ref.set_checked(true);
+                                let _ = app.emit("gyroflip://config_changed", c);
+                            }
                         }
                         "calibrate" => {
                             if let Some(win) = app.get_webview_window("main") {
@@ -683,14 +1030,18 @@ pub fn run() {
                         "autostart" => {
                             let next = !is_start_with_windows_enabled();
                             if set_start_with_windows(next).is_ok() {
-                                let mut c = engine_for_tray.config.lock();
-                                c.start_with_windows = next;
-                                let _ = save_config(&c);
+                                if let Some(ref eng) = engine_for_tray {
+                                    let mut c = eng.config.lock();
+                                    c.start_with_windows = next;
+                                    let _ = save_config(&c);
+                                }
                                 let _ = autostart_ref.set_checked(next);
                             }
                         }
                         "exit" => {
-                            engine_for_tray.stop();
+                            if let Some(ref eng) = engine_for_tray {
+                                eng.stop();
+                            }
                             app.exit(0);
                         }
                         _ => {}
@@ -702,15 +1053,24 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let state = window.state::<AppState>();
+                let should_minimize = state.minimize_to_tray.load(Ordering::Relaxed)
+                    || !state.service_installed.load(Ordering::Relaxed);
+                if should_minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building GyroFlip")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                engine_for_exit.stop();
+                if let Some(ref eng) = engine_for_exit {
+                    eng.stop();
+                }
             }
         });
 }

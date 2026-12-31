@@ -35,6 +35,7 @@ export interface AppConfig {
   trigger_threshold: number;
   start_with_windows: boolean;
   start_minimized: boolean;
+  minimize_to_tray: boolean;
   auto_hidhide: boolean;
   mouse_like_gyro: boolean;
   onboarding_completed: boolean;

@@ -88,6 +88,8 @@ pub struct AppConfig {
     #[serde(default, alias = "gyro_flick_boost")]
     pub mouse_like_gyro: bool,
     #[serde(default)]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
     pub onboarding_completed: bool,
     pub space_station_path: String,
     pub calibration: HidCalibration,
@@ -104,6 +106,7 @@ impl Default for AppConfig {
             start_minimized: false,
             auto_hidhide: true,
             mouse_like_gyro: false,
+            minimize_to_tray: false,
             onboarding_completed: false,
             space_station_path: String::new(),
             calibration: HidCalibration::default(),
@@ -112,6 +115,12 @@ impl Default for AppConfig {
 }
 
 pub fn config_dir() -> PathBuf {
+    if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) {
+        let dir = pd.join("GyroFlip");
+        if dir.exists() || fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));

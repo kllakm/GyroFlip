@@ -143,20 +143,6 @@ fn detect_virtual_slot(xinput: &XInputPoller, slots_before: &[bool; 4]) -> Optio
     None
 }
 
-fn pnputil_toggle_xinput_nodes(instances: &[String], enable: bool) {
-    use std::os::windows::process::CommandExt;
-    let action = if enable { "/enable-device" } else { "/disable-device" };
-    for inst in instances {
-        let upper = inst.to_ascii_uppercase();
-        if upper.contains("&MI_00") || upper.contains("&IG_") {
-            let _ = std::process::Command::new("pnputil.exe")
-                .args([action, inst])
-                .creation_flags(0x0800_0000)
-                .output();
-        }
-    }
-}
-
 fn run_engine_loop(
     config: Arc<Mutex<AppConfig>>,
     telemetry: Arc<Mutex<EngineTelemetry>>,
@@ -177,12 +163,10 @@ fn run_engine_loop(
     // Engage HidHide cloak BEFORE plugging in ViGEmBus so only physical controllers are hidden.
     let mut hidhide_active = false;
     let mut prev_connected = false;
-    let mut hidden_instances: Vec<String> = Vec::new();
     if config.lock().auto_hidhide {
         let hint = config.lock().space_station_path.clone();
         if let Ok(hidden) = hidhide::engage_cloak(&hint) {
             hidhide_active = !hidden.is_empty();
-            hidden_instances = hidden;
         }
     }
 
@@ -203,20 +187,6 @@ fn run_engine_loop(
     } else {
         None
     };
-
-    // If physical controller already occupied Slot 0, briefly cycle its XInput nodes so ViGEmBus takes Slot 0 (Player 1).
-    if vigem.is_some() && virtual_slot.is_some() && virtual_slot != Some(0) && !hidden_instances.is_empty() {
-        drop(vigem.take());
-        pnputil_toggle_xinput_nodes(&hidden_instances, false);
-        std::thread::sleep(Duration::from_millis(250));
-        let slots_clean = xinput.connected_slots();
-        if let Ok(v) = VigemFeeder::connect() {
-            vigem = Some(v);
-            virtual_slot = detect_virtual_slot(&xinput, &slots_clean);
-        }
-        pnputil_toggle_xinput_nodes(&hidden_instances, true);
-        std::thread::sleep(Duration::from_millis(150));
-    }
 
     let mut hid_stream: Option<HidStream> = None;
     let mut last_hid_attempt = Instant::now() - Duration::from_secs(10);

@@ -27,6 +27,11 @@ const PAYLOAD_APP: &[u8] = include_bytes!("../payload/GyroFlip.exe");
 const PAYLOAD_APP: &[u8] = &[];
 
 #[cfg(has_payload)]
+const PAYLOAD_SERVICE: &[u8] = include_bytes!("../payload/GyroFlipService.exe");
+#[cfg(not(has_payload))]
+const PAYLOAD_SERVICE: &[u8] = &[];
+
+#[cfg(has_payload)]
 const PAYLOAD_VIGEM: &[u8] = include_bytes!("../payload/ViGEmBusSetup_x64.msi");
 #[cfg(not(has_payload))]
 const PAYLOAD_VIGEM: &[u8] = &[];
@@ -384,7 +389,7 @@ fn start_install(
             }
         }
 
-        // Step 2: Install Application Files (clean up any legacy GyroFlipService if present)
+        // Step 2: Install Application & Background Service Files
         update("install", 0.65, "Stopping any running GyroFlip instance...");
         let _ = Command::new("sc.exe")
             .args(["stop", "GyroFlipService"])
@@ -402,9 +407,9 @@ fn start_install(
             .args(["/F", "/IM", "GyroFlip.exe"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(500));
 
-        update("install", 0.75, "Copying GyroFlip files...");
+        update("install", 0.75, "Copying GyroFlip files & service...");
         if let Err(e) = fs::create_dir_all(&install_dir) {
             fail(format!("Failed to create {}: {e}", install_dir.display()));
             return;
@@ -415,7 +420,58 @@ fn start_install(
             fail(format!("Failed to write GyroFlip.exe: {e}"));
             return;
         }
-        let _ = fs::remove_file(install_dir.join("GyroFlipService.exe"));
+
+        let svc_exe = install_dir.join("GyroFlipService.exe");
+        if let Err(e) = fs::write(&svc_exe, PAYLOAD_SERVICE) {
+            fail(format!("Failed to write GyroFlipService.exe: {e}"));
+            return;
+        }
+
+        update("install", 0.82, "Registering & starting GyroFlip background service...");
+        let bin_arg = format!("\"{}\"", svc_exe.display());
+        let create_out = Command::new("sc.exe")
+            .args([
+                "create",
+                "GyroFlipService",
+                "binPath=",
+                &bin_arg,
+                "start=",
+                "auto",
+                "DisplayName=",
+                "GyroFlip Background Service",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        if let Ok(o) = create_out {
+            if !o.status.success() {
+                let err = String::from_utf8_lossy(&o.stdout);
+                fail(format!("Failed to register GyroFlipService: {err}"));
+                return;
+            }
+        }
+        let _ = Command::new("sc.exe")
+            .args([
+                "description",
+                "GyroFlipService",
+                "Cloaks physical Flydigi Vader 5 Pro and inverts gyro Y-axis via ViGEmBus.",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("sc.exe")
+            .args([
+                "failure",
+                "GyroFlipService",
+                "reset=",
+                "86400",
+                "actions=",
+                "restart/3000/restart/3000/restart/3000",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("sc.exe")
+            .args(["start", "GyroFlipService"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
 
         if record.vigem_installed_by_gyroflip || record.hidhide_installed_by_gyroflip {
             let now_s = std::time::SystemTime::now()

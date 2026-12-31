@@ -54,6 +54,16 @@ fn ensure_single_instance() -> bool {
     true
 }
 
+fn is_service_installed() -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("sc.exe")
+        .args(["query", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 fn ensure_elevated() -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
@@ -88,27 +98,16 @@ fn ensure_elevated() -> bool {
     }
 }
 
-fn cleanup_legacy_service() {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let _ = std::process::Command::new("sc.exe")
-        .args(["stop", "GyroFlipService"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    let _ = std::process::Command::new("sc.exe")
-        .args(["delete", "GyroFlipService"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-}
-
 fn main() {
-    if !ensure_elevated() {
-        return;
+    // Only elevate in standalone/portable mode when GyroFlipService is not installed
+    if !is_service_installed() && !gyroflip::service_ipc::is_service_reachable() {
+        if !ensure_elevated() {
+            return;
+        }
     }
     if !ensure_single_instance() {
         return;
     }
-    cleanup_legacy_service();
 
     #[cfg(has_webview2_dll)]
     preload_webview2_loader();

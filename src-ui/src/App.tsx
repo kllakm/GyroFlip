@@ -23,6 +23,7 @@ import {
   AppConfig,
   CalibrationStatus,
   EngineTelemetry,
+  ServiceStatusInfo,
 } from './types';
 
 type TabId = 'activation' | 'calibration' | 'monitor' | 'system';
@@ -43,6 +44,7 @@ const DEFAULT_CONFIG: AppConfig = {
   trigger_threshold: 30,
   start_with_windows: false,
   start_minimized: false,
+  minimize_to_tray: false,
   auto_hidhide: true,
   mouse_like_gyro: false,
   onboarding_completed: true,
@@ -104,7 +106,18 @@ export function App() {
   const [onboardingStep, setOnboardingStep] = useState<number>(0);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
+  const [serviceStatus, setServiceStatus] = useState<ServiceStatusInfo>({
+    installed: false,
+    running: false,
+    disabled: false,
+  });
+  const [togglingService, setTogglingService] = useState<boolean>(false);
+  const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
+  const [serviceMsg, setServiceMsg] = useState<string | null>(null);
   const prevButtonsRef = React.useRef<number>(0);
+
+  const serviceLocked =
+    serviceStatus.installed && (!serviceStatus.running || serviceStatus.disabled);
 
   const appWindow = getCurrentWindow();
 
@@ -119,6 +132,7 @@ export function App() {
       .catch(() => {});
     invoke<boolean>('check_hidhide_status').then(setHidhideAvailable).catch(() => {});
     invoke<boolean>('check_reboot_pending').then(setRebootPending).catch(() => {});
+    invoke<ServiceStatusInfo>('get_service_status').then(setServiceStatus).catch(() => {});
 
     const unlistenToggle = listen<boolean>('gyroflip://toggled', (ev) => {
       setConfig((prev) => ({ ...prev, enabled: ev.payload }));
@@ -296,6 +310,22 @@ export function App() {
     }
   };
 
+  const handleToggleBackgroundService = async (enable: boolean) => {
+    setTogglingService(true);
+    setServiceMsg(null);
+    try {
+      const next = await invoke<ServiceStatusInfo>('set_background_service_enabled', {
+        enabled: enable,
+      });
+      setServiceStatus(next);
+      setServiceStoppedModal(true);
+    } catch (e) {
+      setServiceMsg(String(e));
+    } finally {
+      setTogglingService(false);
+    }
+  };
+
   const handleInstallVigem = async () => {
     setInstallingVigem(true);
     setVigemMsg(null);
@@ -433,15 +463,18 @@ export function App() {
         <div className="flex items-center gap-1">
           <button
             onClick={handleToggleEnabled}
+            disabled={serviceLocked}
             title="Toggle GyroFlip (Ctrl+Alt+G)"
-            className={`mr-2 px-2 py-1 text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-              config.enabled
-                ? 'text-[#298CFF] hover:text-[#55A6FF]'
-                : 'text-[#7F8691] hover:text-[#EAECEF]'
+            className={`mr-2 px-2 py-1 text-[11px] font-medium flex items-center gap-1.5 transition-colors ${
+              serviceLocked
+                ? 'opacity-40 cursor-not-allowed text-[#7F8691]'
+                : config.enabled
+                ? 'text-[#298CFF] hover:text-[#55A6FF] cursor-pointer'
+                : 'text-[#7F8691] hover:text-[#EAECEF] cursor-pointer'
             }`}
           >
             <Power className="w-3.5 h-3.5" />
-            {config.enabled ? 'Enabled' : 'Bypassed'}
+            {serviceLocked ? 'Service Off' : config.enabled ? 'Enabled' : 'Bypassed'}
           </button>
 
           <button
@@ -457,8 +490,12 @@ export function App() {
             <Square className="w-3 h-3" />
           </button>
           <button
-            onClick={() => appWindow.hide()}
-            title="Minimize to System Tray"
+            onClick={() => appWindow.close()}
+            title={
+              config.minimize_to_tray || !serviceStatus.installed
+                ? 'Minimize to System Tray'
+                : 'Close GyroFlip'
+            }
             className="w-7 h-7 rounded-md flex items-center justify-center text-[#7F8691] hover:text-[#EAECEF] hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -506,6 +543,24 @@ export function App() {
           RB
         </button>
       </div>
+
+      {/* Service Turned Off Banner */}
+      {serviceLocked && (
+        <div className="mx-6 mt-1 px-4 py-1.5 rounded-lg bg-[#2A2E35] border border-white/10 text-[#EAECEF]/85 text-xs flex items-center justify-between shrink-0">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5 text-[#7F8691] shrink-0" />
+            GyroFlip Service is turned off. Physical controller is exposed and controls are paused.
+          </span>
+          {activeTab !== 'system' && (
+            <button
+              onClick={() => setActiveTab('system')}
+              className="text-[11px] font-semibold text-[#298CFF] hover:underline cursor-pointer shrink-0 ml-3"
+            >
+              Open System
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Reboot Pending Banner (only if drivers were just installed and PC hasn't rebooted yet) */}
       {rebootPending && (
@@ -751,6 +806,63 @@ export function App() {
 
               <div className="h-px bg-white/5" />
 
+              {serviceStatus.installed && (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[#EAECEF]">GyroFlip Service</div>
+                      <div className="text-[#7F8691] text-[11px]">
+                        {serviceLocked
+                          ? 'Turned off — physical Vader 5 Pro is exposed directly and all app controls are paused'
+                          : 'Running in background — cloaks physical controller and provides virtual Xbox 360 output'}
+                      </div>
+                      {serviceMsg && (
+                        <div className="text-[11px] text-amber-400 mt-1">{serviceMsg}</div>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => handleToggleBackgroundService(serviceLocked)}
+                      disabled={togglingService}
+                      className={`px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                        serviceLocked
+                          ? 'bg-[#1E90FF] hover:bg-[#298CFF] text-white'
+                          : 'bg-[#2A2E35] hover:bg-[#353A43] text-[#EAECEF] border border-white/10'
+                      }`}
+                    >
+                      {togglingService && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {togglingService
+                        ? 'Updating...'
+                        : serviceLocked
+                        ? 'Turn On'
+                        : 'Turn Off'}
+                    </button>
+                  </div>
+
+                  <div className="h-px bg-white/5" />
+                </>
+              )}
+
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <div className="font-medium text-[#EAECEF]">Minimize to System Tray on Close</div>
+                  <div className="text-[#7F8691] text-[11px]">
+                    {serviceStatus.installed
+                      ? 'Keep window in system tray when clicking X (service stays running either way)'
+                      : 'Keep GyroFlip running in the system tray when clicking X'}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.minimize_to_tray}
+                  onChange={(e) =>
+                    updateConfig({ ...config, minimize_to_tray: e.target.checked })
+                  }
+                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
+                />
+              </label>
+
+              <div className="h-px bg-white/5" />
+
               <label className="flex items-center justify-between cursor-pointer">
                 <div>
                   <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Response</div>
@@ -852,6 +964,33 @@ export function App() {
           </div>
         )}
       </div>
+
+      {/* Service Toggled Restart Notice Modal */}
+      {serviceStoppedModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-2xl bg-[#1E2228] border border-white/10 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-[#EAECEF] font-semibold">
+              <AlertCircle className="w-5 h-5 text-[#1E90FF]" />
+              <span>
+                {serviceLocked ? 'GyroFlip Turned Off' : 'GyroFlip Turned On'}
+              </span>
+            </div>
+            <p className="text-xs text-[#EAECEF]/80 leading-relaxed">
+              {serviceLocked
+                ? 'The background service and controller cloaking are now turned off. Please restart Steam (or your PC) so games detect your physical Vader 5 Pro again.'
+                : 'The background service and controller cloaking are now active. Please restart Steam (or your PC) if it was already open so games switch cleanly to the virtual Xbox 360 controller.'}
+            </p>
+            <div className="flex justify-end">
+              <button
+                onClick={() => setServiceStoppedModal(false)}
+                className="px-4 py-2 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white cursor-pointer"
+              >
+                Got It
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* First-Run Onboarding Overlay */}
       {showOnboarding && (
