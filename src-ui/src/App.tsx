@@ -22,6 +22,7 @@ import {
   AppConfig,
   CalibrationStatus,
   EngineTelemetry,
+  ServiceStatusInfo,
 } from './types';
 
 type TabId = 'activation' | 'calibration' | 'monitor' | 'system';
@@ -43,7 +44,7 @@ const DEFAULT_CONFIG: AppConfig = {
   start_with_windows: false,
   start_minimized: false,
   auto_hidhide: true,
-  gyro_flick_boost: false,
+  mouse_like_gyro: false,
   space_station_path: '',
   calibration: {
     calibrated: false,
@@ -74,6 +75,7 @@ const DEFAULT_TELEMETRY: EngineTelemetry = {
   gyro_y: 0,
   output_ry: 0,
   buttons_mask: 0,
+  virtual_slot: null,
   poll_hz: 0,
   status_text: 'Initializing...',
   error_text: null,
@@ -96,6 +98,14 @@ export function App() {
   const [installingVigem, setInstallingVigem] = useState<boolean>(false);
   const [vigemMsg, setVigemMsg] = useState<string | null>(null);
   const [hidhideDiag, setHidhideDiag] = useState<string | null>(null);
+  const [serviceStatus, setServiceStatus] = useState<ServiceStatusInfo>({
+    installed: false,
+    running: false,
+    disabled: false,
+  });
+  const [togglingService, setTogglingService] = useState<boolean>(false);
+  const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
+  const [rebootPending, setRebootPending] = useState<boolean>(false);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const prevButtonsRef = React.useRef<number>(0);
@@ -105,6 +115,8 @@ export function App() {
   useEffect(() => {
     invoke<AppConfig>('get_config').then(setConfig).catch(() => {});
     invoke<boolean>('check_hidhide_status').then(setHidhideAvailable).catch(() => {});
+    invoke<ServiceStatusInfo>('get_service_status').then(setServiceStatus).catch(() => {});
+    invoke<boolean>('check_reboot_pending').then(setRebootPending).catch(() => {});
 
     const unlistenToggle = listen<boolean>('gyroflip://toggled', (ev) => {
       setConfig((prev) => ({ ...prev, enabled: ev.payload }));
@@ -455,8 +467,21 @@ export function App() {
         </button>
       </div>
 
+      {/* Reboot Pending Banner (only if drivers were just installed and PC hasn't rebooted yet) */}
+      {rebootPending && (
+        <div className="mx-6 mt-1 px-4 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs flex items-center justify-between shrink-0">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            Please restart your PC once to activate HidHide controller cloaking.
+          </span>
+        </div>
+      )}
+
       {/* Main Content Area with Left Curved Mode Rail */}
-      <div className="flex-1 relative flex items-center justify-center px-6 overflow-hidden">
+      {(() => {
+        const serviceLocked = serviceStatus.installed && !serviceStatus.running;
+        return (
+          <div className={`flex-1 relative flex items-center justify-center px-6 overflow-hidden ${serviceLocked ? 'opacity-50 pointer-events-none' : ''}`}>
         {/* Left Floating Mode Rail */}
         <div
           title={
@@ -629,8 +654,49 @@ export function App() {
         )}
 
         {activeTab === 'system' && (
-          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
-            <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3.5 text-xs">
+          <div className="w-full max-w-lg pl-16 flex flex-col gap-3 pointer-events-auto opacity-100">
+            <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3 text-xs">
+              {serviceStatus.installed && (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[#EAECEF]">Background Service</div>
+                      <div className="text-[#7F8691] text-[11px]">
+                        {serviceStatus.running
+                          ? 'Active from boot • turn off to restore native Vader 5 Pro'
+                          : 'Turned off • turn on to re-enable GyroFlip'}
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        setTogglingService(true);
+                        try {
+                          const next = !serviceStatus.running;
+                          const st = await invoke<ServiceStatusInfo>('set_background_service_enabled', {
+                            enable: next,
+                          });
+                          setServiceStatus(st);
+                          if (!next) {
+                            setServiceStoppedModal(true);
+                          }
+                        } finally {
+                          setTogglingService(false);
+                        }
+                      }}
+                      disabled={togglingService}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        serviceStatus.running
+                          ? 'bg-[#2A2E35] hover:bg-rose-600/80 text-[#EAECEF]'
+                          : 'bg-[#1E90FF] hover:bg-[#298CFF] text-white'
+                      }`}
+                    >
+                      {togglingService && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {serviceStatus.running ? 'Turn Off' : 'Turn On'}
+                    </button>
+                  </div>
+                  <div className="h-px bg-white/5" />
+                </>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <label className="flex-1 flex items-center justify-between cursor-pointer">
                   <div>
@@ -691,15 +757,15 @@ export function App() {
 
               <label className="flex items-center justify-between cursor-pointer">
                 <div>
-                  <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Flick Boost</div>
+                  <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Response</div>
                   <div className="text-[#7F8691] text-[11px]">
-                    Accelerates fast gyro flicks for quick 180° turns while keeping slow micro-aim precise
+                    Lifts fine micro-movements past game deadzones and accelerates fast flicks like a mouse
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={config.gyro_flick_boost}
-                  onChange={(e) => updateConfig({ ...config, gyro_flick_boost: e.target.checked })}
+                  checked={config.mouse_like_gyro}
+                  onChange={(e) => updateConfig({ ...config, mouse_like_gyro: e.target.checked })}
                   className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
                 />
               </label>
@@ -781,7 +847,30 @@ export function App() {
             </div>
           </div>
         )}
-      </div>
+          </div>
+        );
+      })()}
+
+      {/* Service Stopped Restart Modal */}
+      {serviceStoppedModal && (
+        <div className="absolute inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-8">
+          <div className="w-full max-w-sm pill-surface rounded-2xl p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
+            <AlertCircle className="w-8 h-8 text-[#298CFF]" />
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-[#EAECEF]">Background Service Turned Off</h3>
+              <p className="text-xs text-[#7F8691] leading-relaxed">
+                Controller cloaking has been disabled. Please restart Steam or any open games (or restart your PC) to restore native Vader 5 Pro detection.
+              </p>
+            </div>
+            <button
+              onClick={() => setServiceStoppedModal(false)}
+              className="w-full py-2 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white cursor-pointer"
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Full-App-View Guided Calibration Wizard Overlay */}
       {wizardOpen && (

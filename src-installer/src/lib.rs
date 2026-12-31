@@ -27,6 +27,11 @@ const PAYLOAD_APP: &[u8] = include_bytes!("../payload/GyroFlip.exe");
 const PAYLOAD_APP: &[u8] = &[];
 
 #[cfg(has_payload)]
+const PAYLOAD_SERVICE: &[u8] = include_bytes!("../payload/GyroFlipService.exe");
+#[cfg(not(has_payload))]
+const PAYLOAD_SERVICE: &[u8] = &[];
+
+#[cfg(has_payload)]
 const PAYLOAD_VIGEM: &[u8] = include_bytes!("../payload/ViGEmBusSetup_x64.msi");
 #[cfg(not(has_payload))]
 const PAYLOAD_VIGEM: &[u8] = &[];
@@ -366,10 +371,19 @@ fn start_install(
 
         // Step 2: Install Application Files
         update("install", 0.65, "Stopping any running GyroFlip instance...");
+        let _ = Command::new("sc.exe")
+            .args(["stop", "GyroFlipService"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("taskkill.exe")
+            .args(["/F", "/IM", "GyroFlipService.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
         let _ = Command::new("taskkill.exe")
             .args(["/F", "/IM", "GyroFlip.exe"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
+        std::thread::sleep(std::time::Duration::from_millis(400));
 
         update("install", 0.75, "Copying GyroFlip files...");
         if let Err(e) = fs::create_dir_all(&install_dir) {
@@ -381,6 +395,44 @@ fn start_install(
         if let Err(e) = fs::write(&app_exe, PAYLOAD_APP) {
             fail(format!("Failed to write GyroFlip.exe: {e}"));
             return;
+        }
+
+        let svc_exe = install_dir.join("GyroFlipService.exe");
+        if !PAYLOAD_SERVICE.is_empty() {
+            if let Err(e) = fs::write(&svc_exe, PAYLOAD_SERVICE) {
+                fail(format!("Failed to write GyroFlipService.exe: {e}"));
+                return;
+            }
+            let _ = Command::new("sc.exe")
+                .args([
+                    "create",
+                    "GyroFlipService",
+                    &format!("binPath= \"{}\"", svc_exe.display()),
+                    "start=",
+                    "auto",
+                    "DisplayName=",
+                    "GyroFlip Background Service",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            let _ = Command::new("sc.exe")
+                .args(["start", "GyroFlipService"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+
+        if record.vigem_installed_by_gyroflip || record.hidhide_installed_by_gyroflip {
+            let now_s = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let uptime_s =
+                unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 };
+            let boot_epoch_s = now_s.saturating_sub(uptime_s);
+            let _ = fs::write(
+                install_dir.join("install_boot_marker.txt"),
+                boot_epoch_s.to_string(),
+            );
         }
 
         if let Ok(self_exe) = std::env::current_exe() {
@@ -528,8 +580,16 @@ fn start_uninstall(state: State<'_, SetupState>) {
         let install_dir = default_install_dir();
         let rec = read_installed_drivers_record(&install_dir);
 
-        // 1. Gracefully terminate GyroFlip.exe
-        update("install", 0.2, "Closing GyroFlip...");
+        // 1. Gracefully terminate GyroFlip & Background Service
+        update("install", 0.2, "Stopping GyroFlip service...");
+        let _ = Command::new("sc.exe")
+            .args(["stop", "GyroFlipService"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("sc.exe")
+            .args(["delete", "GyroFlipService"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
         let _ = Command::new("taskkill.exe")
             .args(["/IM", "GyroFlip.exe"])
             .creation_flags(CREATE_NO_WINDOW)
@@ -537,6 +597,10 @@ fn start_uninstall(state: State<'_, SetupState>) {
         std::thread::sleep(std::time::Duration::from_millis(400));
         let _ = Command::new("taskkill.exe")
             .args(["/F", "/IM", "GyroFlip.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("taskkill.exe")
+            .args(["/F", "/IM", "GyroFlipService.exe"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
 
@@ -589,8 +653,13 @@ fn start_uninstall(state: State<'_, SetupState>) {
         if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
             let _ = fs::remove_dir_all(appdata.join("GyroFlip"));
         }
+        if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) {
+            let _ = fs::remove_dir_all(pd.join("GyroFlip"));
+        }
 
         let _ = fs::remove_file(install_dir.join("GyroFlip.exe"));
+        let _ = fs::remove_file(install_dir.join("GyroFlipService.exe"));
+        let _ = fs::remove_file(install_dir.join("install_boot_marker.txt"));
         let _ = fs::remove_file(install_dir.join("installed_drivers.json"));
 
         // Schedule self-deletion of install_dir after uninstaller exits
@@ -641,6 +710,14 @@ fn ensure_elevated() -> bool {
     }
 }
 
+#[tauri::command]
+fn reboot_now() {
+    let _ = Command::new("shutdown.exe")
+        .args(["/r", "/t", "2"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
 pub fn run() {
     if !ensure_elevated() {
         return;
@@ -688,6 +765,7 @@ pub fn run() {
             get_progress,
             start_install,
             start_uninstall,
+            reboot_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GyroFlip Setup");

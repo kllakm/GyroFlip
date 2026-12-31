@@ -36,7 +36,7 @@ export interface AppConfig {
   start_with_windows: boolean;
   start_minimized: boolean;
   auto_hidhide: boolean;
-  gyro_flick_boost: boolean;
+  mouse_like_gyro: boolean;
   space_station_path: string;
   calibration: HidCalibration;
 }
@@ -54,6 +54,7 @@ export interface EngineTelemetry {
   gyro_y: number;
   output_ry: number;
   buttons_mask: number;
+  virtual_slot: number | null;
   poll_hz: number;
   status_text: string;
   error_text: string | null;
@@ -66,6 +67,12 @@ export type CalibrationStage =
   | 'sampling_up'
   | 'completed'
   | 'failed';
+
+export interface ServiceStatusInfo {
+  installed: boolean;
+  running: boolean;
+  disabled: boolean;
+}
 
 export interface CalibrationStatus {
   stage: CalibrationStage;

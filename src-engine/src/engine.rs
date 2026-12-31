@@ -29,6 +29,7 @@ pub struct EngineTelemetry {
     pub gyro_y: i32,
     pub output_ry: i16,
     pub buttons_mask: u16,
+    pub virtual_slot: Option<u32>,
     pub poll_hz: u32,
     pub status_text: String,
     pub error_text: Option<String>,
@@ -107,17 +108,53 @@ impl Drop for TimerPeriodGuard {
     }
 }
 
-/// Smooth mouse-like acceleration curve: preserves 1.0x precision for slow micro-aim
-/// (|v| <= 3500) and ramps up to ~2.4x on fast flicks for snappy 180-degree turns.
-fn apply_flick_boost(val: i32) -> i32 {
+/// Mouse-like gyro response curve:
+/// 1) Lifts small gyro movements past typical game inner stick deadzones (~11%) so fine
+///    micro-aim registers immediately like a mouse.
+/// 2) Scales fast flicks progressively up to ~2.4x for quick 180-degree turns.
+fn apply_mouse_like_gyro(val: i32) -> i32 {
     let abs = val.abs() as f64;
-    if abs <= 3500.0 {
-        return val;
+    if abs <= 150.0 {
+        return 0;
     }
-    let norm = ((abs - 3500.0) / 29267.0).min(1.0);
-    let gain = 1.0 + 1.45 * norm.powf(1.35);
-    let boosted = (val as f64 * gain).round() as i32;
-    boosted.clamp(-32768, 32767)
+    let sign = if val >= 0 { 1.0 } else { -1.0 };
+    let norm = (abs / 32767.0).min(1.0);
+    let anti_dz = 3600.0;
+    // Sub-linear lift for fine control + progressive boost at higher angular velocity
+    let curved = if norm < 0.25 {
+        anti_dz + (32767.0 - anti_dz) * (norm * 1.35).powf(0.78)
+    } else {
+        let boost = 1.0 + 1.35 * ((norm - 0.25) / 0.75).powf(1.25);
+        (anti_dz + (32767.0 - anti_dz) * (norm * 1.35).min(1.0)) * boost
+    };
+    ((sign * curved).round() as i32).clamp(-32768, 32767)
+}
+
+fn detect_virtual_slot(xinput: &XInputPoller, slots_before: &[bool; 4]) -> Option<u32> {
+    for _ in 0..16 {
+        std::thread::sleep(Duration::from_millis(50));
+        let slots_after = xinput.connected_slots();
+        for i in 0..4 {
+            if !slots_before[i] && slots_after[i] {
+                return Some(i as u32);
+            }
+        }
+    }
+    None
+}
+
+fn pnputil_toggle_xinput_nodes(instances: &[String], enable: bool) {
+    use std::os::windows::process::CommandExt;
+    let action = if enable { "/enable-device" } else { "/disable-device" };
+    for inst in instances {
+        let upper = inst.to_ascii_uppercase();
+        if upper.contains("&MI_00") || upper.contains("&IG_") {
+            let _ = std::process::Command::new("pnputil.exe")
+                .args([action, inst])
+                .creation_flags(0x0800_0000)
+                .output();
+        }
+    }
 }
 
 fn run_engine_loop(
@@ -140,10 +177,12 @@ fn run_engine_loop(
     // Engage HidHide cloak BEFORE plugging in ViGEmBus so only physical controllers are hidden.
     let mut hidhide_active = false;
     let mut prev_connected = false;
+    let mut hidden_instances: Vec<String> = Vec::new();
     if config.lock().auto_hidhide {
         let hint = config.lock().space_station_path.clone();
         if let Ok(hidden) = hidhide::engage_cloak(&hint) {
             hidhide_active = !hidden.is_empty();
+            hidden_instances = hidden;
         }
     }
 
@@ -159,21 +198,24 @@ fn run_engine_loop(
         }
     };
 
-    let mut virtual_slot: Option<u32> = None;
-    if vigem.is_some() {
-        for _ in 0..16 {
-            std::thread::sleep(Duration::from_millis(50));
-            let slots_after = xinput.connected_slots();
-            for i in 0..4 {
-                if !slots_before[i] && slots_after[i] {
-                    virtual_slot = Some(i as u32);
-                    break;
-                }
-            }
-            if virtual_slot.is_some() {
-                break;
-            }
+    let mut virtual_slot: Option<u32> = if vigem.is_some() {
+        detect_virtual_slot(&xinput, &slots_before)
+    } else {
+        None
+    };
+
+    // If physical controller already occupied Slot 0, briefly cycle its XInput nodes so ViGEmBus takes Slot 0 (Player 1).
+    if vigem.is_some() && virtual_slot.is_some() && virtual_slot != Some(0) && !hidden_instances.is_empty() {
+        drop(vigem.take());
+        pnputil_toggle_xinput_nodes(&hidden_instances, false);
+        std::thread::sleep(Duration::from_millis(250));
+        let slots_clean = xinput.connected_slots();
+        if let Ok(v) = VigemFeeder::connect() {
+            vigem = Some(v);
+            virtual_slot = detect_virtual_slot(&xinput, &slots_clean);
         }
+        pnputil_toggle_xinput_nodes(&hidden_instances, true);
+        std::thread::sleep(Duration::from_millis(150));
     }
 
     let mut hid_stream: Option<HidStream> = None;
@@ -233,7 +275,6 @@ fn run_engine_loop(
         let mut connected_physical = false;
         let mut combined_rx: i16 = 0;
         let mut combined_ry: i16 = 0;
-        let mut output_rx: i16 = 0;
         let mut output_ry: i16 = 0;
         let mut gyro_y: i32 = 0;
         let mut buttons_mask: u16 = 0;
@@ -268,17 +309,16 @@ fn run_engine_loop(
                 let comb_i32 = combined_ry as i32;
                 let raw_i32 = last_raw_stick_y as i32;
                 let raw_gyro = comb_i32 - raw_i32;
-                // Ignore tiny <1.3% curve/deadzone mismatch when gyro is inactive
-                gyro_y = if raw_gyro.abs() < 450 { 0 } else { raw_gyro };
+                gyro_y = if raw_gyro.abs() < 120 { 0 } else { raw_gyro };
 
-                let effective_gyro_y = if cfg.enabled && cfg.gyro_flick_boost && activation_active {
-                    apply_flick_boost(gyro_y)
+                let effective_gyro_y = if cfg.enabled && cfg.mouse_like_gyro && activation_active {
+                    apply_mouse_like_gyro(gyro_y)
                 } else {
                     gyro_y
                 };
 
-                output_rx = if cfg.enabled && cfg.gyro_flick_boost && activation_active {
-                    apply_flick_boost(combined_rx as i32) as i16
+                let output_rx: i16 = if cfg.enabled && cfg.mouse_like_gyro && activation_active {
+                    apply_mouse_like_gyro(combined_rx as i32) as i16
                 } else {
                     combined_rx
                 };
@@ -329,6 +369,7 @@ fn run_engine_loop(
             t.gyro_y = gyro_y;
             t.output_ry = output_ry;
             t.buttons_mask = buttons_mask;
+            t.virtual_slot = virtual_slot;
             t.poll_hz = current_hz;
             t.status_text = status_text;
         } else if loop_count % 16 == 0 {
@@ -344,6 +385,7 @@ fn run_engine_loop(
             t.gyro_y = gyro_y;
             t.output_ry = output_ry;
             t.buttons_mask = buttons_mask;
+            t.virtual_slot = virtual_slot;
         }
 
         // Maintain ~1000 Hz pacing

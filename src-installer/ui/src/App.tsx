@@ -53,6 +53,7 @@ export function App() {
   });
   const [running, setRunning] = useState(false);
   const [launchAfter, setLaunchAfter] = useState(true);
+  const [restartAfter, setRestartAfter] = useState(true);
   const [startWithWindows, setStartWithWindows] = useState(false);
 
   const appWindow = getCurrentWindow();
@@ -76,10 +77,12 @@ export function App() {
     return () => clearInterval(timer);
   }, [running]);
 
+  const needsReboot = Boolean(info && (!info.vigem_detected || !info.hidhide_detected));
+
   const handleInstall = async () => {
     setRunning(true);
     await invoke('start_install', {
-      launchAfter,
+      launchAfter: needsReboot ? false : launchAfter,
       startWithWindows,
     });
   };
@@ -240,15 +243,27 @@ export function App() {
 
             {!running && !progress.finished && (
               <div className="flex items-center justify-center gap-6 text-xs text-[#EAECEF]/90">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={launchAfter}
-                    onChange={(e) => setLaunchAfter(e.target.checked)}
-                    className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
-                  />
-                  <span>Launch GyroFlip now</span>
-                </label>
+                {needsReboot ? (
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={restartAfter}
+                      onChange={(e) => setRestartAfter(e.target.checked)}
+                      className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Restart PC after install (Recommended)</span>
+                  </label>
+                ) : (
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={launchAfter}
+                      onChange={(e) => setLaunchAfter(e.target.checked)}
+                      className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Launch GyroFlip now</span>
+                  </label>
+                )}
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -256,7 +271,7 @@ export function App() {
                     onChange={(e) => setStartWithWindows(e.target.checked)}
                     className="accent-[#1E90FF] w-3.5 h-3.5 cursor-pointer"
                   />
-                  <span>Start with Windows</span>
+                  <span>Launch UI with Windows</span>
                 </label>
               </div>
             )}
@@ -293,10 +308,17 @@ export function App() {
       <div className="px-8 pb-6 pt-2 flex justify-center shrink-0">
         {progress.finished ? (
           <button
-            onClick={() => appWindow.close()}
+            onClick={async () => {
+              if (!info?.is_uninstall_mode && needsReboot && restartAfter && !progress.error) {
+                await invoke('reboot_now');
+              }
+              appWindow.close();
+            }}
             className="px-8 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.35)] transition-all cursor-pointer"
           >
-            Finish &amp; Close
+            {!info?.is_uninstall_mode && needsReboot && restartAfter && !progress.error
+              ? 'Finish & Restart PC'
+              : 'Finish & Close'}
           </button>
         ) : info?.is_uninstall_mode ? (
           <button

@@ -85,8 +85,8 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     pub start_minimized: bool,
     pub auto_hidhide: bool,
-    #[serde(default)]
-    pub gyro_flick_boost: bool,
+    #[serde(default, alias = "gyro_flick_boost")]
+    pub mouse_like_gyro: bool,
     pub space_station_path: String,
     pub calibration: HidCalibration,
 }
@@ -101,7 +101,7 @@ impl Default for AppConfig {
             start_with_windows: false,
             start_minimized: false,
             auto_hidhide: true,
-            gyro_flick_boost: false,
+            mouse_like_gyro: false,
             space_station_path: String::new(),
             calibration: HidCalibration::default(),
         }
@@ -109,6 +109,13 @@ impl Default for AppConfig {
 }
 
 pub fn config_dir() -> PathBuf {
+    // Use ProgramData\GyroFlip so LocalSystem service and user UI share one config
+    if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) {
+        let dir = pd.join("GyroFlip");
+        if dir.exists() || fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));

@@ -3,6 +3,7 @@ pub mod config;
 pub mod engine;
 pub mod hid_reader;
 pub mod hidhide;
+pub mod service_ipc;
 pub mod vigem;
 pub mod xinput;
 
@@ -12,6 +13,8 @@ use crate::config::{
     ActivationInput, ActivationMode, AppConfig,
 };
 use crate::engine::{EngineHandle, EngineTelemetry};
+use crate::service_ipc::{is_service_reachable, send_request, ServiceRequest, ServiceResponse};
+use serde::{Deserialize, Serialize};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::Arc;
@@ -46,8 +49,15 @@ struct TrayMenuHandles {
     autostart: CheckMenuItem<tauri::Wry>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceStatusInfo {
+    pub installed: bool,
+    pub running: bool,
+    pub disabled: bool,
+}
+
 struct AppState {
-    engine: Arc<EngineHandle>,
+    engine: Option<Arc<EngineHandle>>,
     tray: parking_lot::Mutex<Option<TrayMenuHandles>>,
 }
 
@@ -66,7 +76,13 @@ fn sync_tray_menu(state: &AppState, cfg: &AppConfig) {
 
 #[tauri::command]
 fn get_config(state: State<'_, AppState>) -> AppConfig {
-    let mut cfg = state.engine.config.lock().clone();
+    let mut cfg = if let Some(eng) = state.engine.as_ref() {
+        eng.config.lock().clone()
+    } else if let Ok(ServiceResponse::Config(c)) = send_request(&ServiceRequest::GetConfig) {
+        c
+    } else {
+        load_config()
+    };
     cfg.start_with_windows = is_start_with_windows_enabled();
     cfg
 }
@@ -76,62 +92,115 @@ fn update_config(state: State<'_, AppState>, new_config: AppConfig) -> Result<Ap
     if new_config.start_with_windows != is_start_with_windows_enabled() {
         set_start_with_windows(new_config.start_with_windows)?;
     }
-    save_config(&new_config)?;
-    *state.engine.config.lock() = new_config.clone();
-    sync_tray_menu(&state, &new_config);
-    Ok(new_config)
+    let saved = if let Some(eng) = state.engine.as_ref() {
+        save_config(&new_config)?;
+        *eng.config.lock() = new_config.clone();
+        new_config
+    } else {
+        match send_request(&ServiceRequest::UpdateConfig(new_config.clone()))? {
+            ServiceResponse::Config(c) => c,
+            ServiceResponse::Err(e) => return Err(e),
+            _ => new_config,
+        }
+    };
+    sync_tray_menu(&state, &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
 fn reset_defaults(state: State<'_, AppState>) -> Result<AppConfig, String> {
-    let current = state.engine.config.lock().clone();
-    let mut def = AppConfig::default();
-    // Preserve calibration & autostart unless user explicitly recalibrates
-    def.calibration = current.calibration;
+    let mut def = if let Some(eng) = state.engine.as_ref() {
+        let current = eng.config.lock().clone();
+        let mut d = AppConfig::default();
+        d.calibration = current.calibration;
+        save_config(&d)?;
+        *eng.config.lock() = d.clone();
+        d
+    } else {
+        match send_request(&ServiceRequest::ResetDefaults)? {
+            ServiceResponse::Config(c) => c,
+            ServiceResponse::Err(e) => return Err(e),
+            _ => AppConfig::default(),
+        }
+    };
     def.start_with_windows = is_start_with_windows_enabled();
-    save_config(&def)?;
-    *state.engine.config.lock() = def.clone();
     sync_tray_menu(&state, &def);
     Ok(def)
 }
 
 #[tauri::command]
 fn get_telemetry(state: State<'_, AppState>) -> EngineTelemetry {
-    state.engine.telemetry.lock().clone()
+    if let Some(eng) = state.engine.as_ref() {
+        eng.telemetry.lock().clone()
+    } else if let Ok(ServiceResponse::Telemetry(t)) = send_request(&ServiceRequest::GetTelemetry) {
+        t
+    } else {
+        EngineTelemetry {
+            status_text: "Background service stopped".to_string(),
+            ..Default::default()
+        }
+    }
 }
 
 #[tauri::command]
 fn start_calibration_center(state: State<'_, AppState>) {
-    state.engine.calibration.start_center_capture();
+    if let Some(eng) = state.engine.as_ref() {
+        eng.calibration.start_center_capture();
+    } else {
+        let _ = send_request(&ServiceRequest::StartCalCenter);
+    }
 }
 
 #[tauri::command]
 fn start_calibration_up(state: State<'_, AppState>) {
-    let cfg_arc = state.engine.config.clone();
-    state.engine.calibration.start_up_capture(move |cal| {
-        let mut cfg = cfg_arc.lock();
-        cfg.calibration = cal;
-        let _ = save_config(&cfg);
-    });
+    if let Some(eng) = state.engine.as_ref() {
+        let cfg_arc = eng.config.clone();
+        eng.calibration.start_up_capture(move |cal| {
+            let mut cfg = cfg_arc.lock();
+            cfg.calibration = cal;
+            let _ = save_config(&cfg);
+        });
+    } else {
+        let _ = send_request(&ServiceRequest::StartCalUp);
+    }
 }
 
 #[tauri::command]
 fn get_calibration_status(state: State<'_, AppState>) -> CalibrationStatus {
-    state.engine.calibration.status.lock().clone()
+    if let Some(eng) = state.engine.as_ref() {
+        eng.calibration.status.lock().clone()
+    } else if let Ok(ServiceResponse::CalStatus(st)) = send_request(&ServiceRequest::GetCalStatus) {
+        st
+    } else {
+        CalibrationStatus::default()
+    }
 }
 
 #[tauri::command]
 fn reset_calibration(state: State<'_, AppState>) {
-    *state.engine.calibration.status.lock() = CalibrationStatus::default();
+    if let Some(eng) = state.engine.as_ref() {
+        *eng.calibration.status.lock() = CalibrationStatus::default();
+    } else {
+        let _ = send_request(&ServiceRequest::ResetCal);
+    }
 }
 
 #[tauri::command]
 fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
+    let cfg = if let Some(eng) = state.engine.as_ref() {
+        let mut cfg = eng.config.lock();
         cfg.enabled = !cfg.enabled;
         save_config(&cfg)?;
         cfg.clone()
+    } else {
+        match send_request(&ServiceRequest::ToggleEnabled)? {
+            ServiceResponse::Bool(_) => match send_request(&ServiceRequest::GetConfig)? {
+                ServiceResponse::Config(c) => c,
+                _ => load_config(),
+            },
+            ServiceResponse::Err(e) => return Err(e),
+            _ => load_config(),
+        }
     };
     sync_tray_menu(&state, &cfg);
     Ok(cfg.enabled)
@@ -139,11 +208,17 @@ fn toggle_enabled(state: State<'_, AppState>) -> Result<bool, String> {
 
 #[tauri::command]
 fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> Result<AppConfig, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
+    let cfg = if let Some(eng) = state.engine.as_ref() {
+        let mut cfg = eng.config.lock();
         cfg.activation_input = input;
         save_config(&cfg)?;
         cfg.clone()
+    } else {
+        match send_request(&ServiceRequest::SetActivationInput(input))? {
+            ServiceResponse::Config(c) => c,
+            ServiceResponse::Err(e) => return Err(e),
+            _ => load_config(),
+        }
     };
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
@@ -151,11 +226,17 @@ fn set_activation_input(state: State<'_, AppState>, input: ActivationInput) -> R
 
 #[tauri::command]
 fn set_activation_mode(state: State<'_, AppState>, mode: ActivationMode) -> Result<AppConfig, String> {
-    let cfg = {
-        let mut cfg = state.engine.config.lock();
+    let cfg = if let Some(eng) = state.engine.as_ref() {
+        let mut cfg = eng.config.lock();
         cfg.activation_mode = mode;
         save_config(&cfg)?;
         cfg.clone()
+    } else {
+        match send_request(&ServiceRequest::SetActivationMode(mode))? {
+            ServiceResponse::Config(c) => c,
+            ServiceResponse::Err(e) => return Err(e),
+            _ => load_config(),
+        }
     };
     sync_tray_menu(&state, &cfg);
     Ok(cfg)
@@ -167,8 +248,101 @@ fn check_hidhide_status() -> bool {
 }
 
 #[tauri::command]
-fn get_hidhide_diagnostics() -> String {
-    hidhide::get_diagnostics()
+fn get_hidhide_diagnostics(state: State<'_, AppState>) -> String {
+    if state.engine.is_some() {
+        hidhide::get_diagnostics()
+    } else if let Ok(ServiceResponse::Text(t)) = send_request(&ServiceRequest::GetHidHideDiag) {
+        t
+    } else {
+        hidhide::get_diagnostics()
+    }
+}
+
+#[tauri::command]
+fn get_service_status() -> ServiceStatusInfo {
+    let q = Command::new("sc.exe")
+        .args(["query", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output();
+    let qc = Command::new("sc.exe")
+        .args(["qc", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output();
+
+    let installed = q.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    let running = installed && is_service_reachable();
+    let disabled = qc
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("DISABLED"))
+        .unwrap_or(false);
+    ServiceStatusInfo {
+        installed,
+        running,
+        disabled,
+    }
+}
+
+#[tauri::command]
+async fn set_background_service_enabled(enable: bool) -> Result<ServiceStatusInfo, String> {
+    if !enable {
+        let _ = send_request(&ServiceRequest::DisableService);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    } else {
+        // Re-enable and start GyroFlipService via elevated sc.exe
+        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = "cmd.exe\0".encode_utf16().collect();
+        let params: Vec<u16> = "/c sc config GyroFlipService start= auto && sc start GyroFlipService\0"
+            .encode_utf16()
+            .collect();
+        unsafe {
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOCLOSEPROCESS,
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                lpParameters: PCWSTR(params.as_ptr()),
+                nShow: SW_HIDE.0,
+                ..Default::default()
+            };
+            ShellExecuteExW(&mut sei)
+                .map_err(|e| format!("Elevation cancelled or failed: {e}"))?;
+            if !sei.hProcess.is_invalid() {
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+    Ok(get_service_status())
+}
+
+#[tauri::command]
+fn check_reboot_pending() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let marker = dir.join("install_boot_marker.txt");
+    let Ok(content) = std::fs::read_to_string(&marker) else {
+        return false;
+    };
+    let Ok(recorded_boot_epoch_s) = content.trim().parse::<u64>() else {
+        return false;
+    };
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let uptime_s = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 };
+    let current_boot_epoch_s = now_s.saturating_sub(uptime_s);
+    // If current boot time matches the boot time when drivers were installed (within 15s), PC hasn't rebooted yet.
+    if current_boot_epoch_s.abs_diff(recorded_boot_epoch_s) <= 15 {
+        true
+    } else {
+        let _ = std::fs::remove_file(&marker);
+        false
+    }
 }
 
 fn remove_hidhide_desktop_shortcuts() {
@@ -196,8 +370,13 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
         return Ok(true);
     }
 
-    let hint = state.engine.config.lock().space_station_path.clone();
-    let auto_cloak = state.engine.config.lock().auto_hidhide;
+    let (hint, auto_cloak) = if let Some(eng) = state.engine.as_ref() {
+        let c = eng.config.lock();
+        (c.space_station_path.clone(), c.auto_hidhide)
+    } else {
+        let c = load_config();
+        (c.space_station_path, c.auto_hidhide)
+    };
 
     tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
         let temp_exe = std::env::temp_dir().join("GyroFlip_HidHide_x64.exe");
@@ -379,7 +558,7 @@ unsafe extern "system" fn hidden_wnd_proc(
     }
 }
 
-fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) {
+fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Option<Arc<EngineHandle>>) {
     std::thread::spawn(move || unsafe {
         let class_name: Vec<u16> = "GyroFlipHiddenMsgClass\0".encode_utf16().collect();
         let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
@@ -414,11 +593,15 @@ fn spawn_hotkey_and_session_listener(app: AppHandle, engine: Arc<EngineHandle>) 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_TOGGLE_ID {
-                let enabled = {
-                    let mut cfg = engine.config.lock();
+                let enabled = if let Some(eng) = engine.as_ref() {
+                    let mut cfg = eng.config.lock();
                     cfg.enabled = !cfg.enabled;
                     let _ = save_config(&cfg);
                     cfg.enabled
+                } else if let Ok(ServiceResponse::Bool(b)) = send_request(&ServiceRequest::ToggleEnabled) {
+                    b
+                } else {
+                    true
                 };
                 if let Some(tray) = app.state::<AppState>().tray.lock().as_ref() {
                     let _ = tray.enabled.set_checked(enabled);
@@ -439,23 +622,61 @@ fn build_tray_icon() -> Image<'static> {
         .expect("Failed to decode embedded tray.png")
 }
 
-pub fn run() {
-    // Failsafe panic hook so HidHide never stays cloaked on crash
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        hidhide::restore_cloak_failsafe();
-        default_hook(info);
-    }));
+fn mutate_config_shared<F>(engine: &Option<Arc<EngineHandle>>, f: F) -> AppConfig
+where
+    F: FnOnce(&mut AppConfig),
+{
+    if let Some(eng) = engine.as_ref() {
+        let mut c = eng.config.lock();
+        f(&mut c);
+        let _ = save_config(&c);
+        c.clone()
+    } else {
+        let mut c = if let Ok(ServiceResponse::Config(cur)) = send_request(&ServiceRequest::GetConfig) {
+            cur
+        } else {
+            load_config()
+        };
+        f(&mut c);
+        let _ = send_request(&ServiceRequest::UpdateConfig(c.clone()));
+        c
+    }
+}
 
-    unsafe {
-        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+pub fn run() {
+    let svc_status = get_service_status();
+    let use_service = svc_status.installed;
+
+    if !use_service {
+        // Failsafe panic hook so HidHide never stays cloaked on crash in portable mode
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            hidhide::restore_cloak_failsafe();
+            default_hook(info);
+        }));
+
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+        }
     }
 
     let start_minimized = std::env::args().any(|a| a == "--minimized");
-    let mut cfg = load_config();
+    let mut cfg = if use_service {
+        if let Ok(ServiceResponse::Config(c)) = send_request(&ServiceRequest::GetConfig) {
+            c
+        } else {
+            load_config()
+        }
+    } else {
+        load_config()
+    };
     cfg.start_with_windows = is_start_with_windows_enabled();
 
-    let engine = Arc::new(EngineHandle::start(cfg.clone()));
+    let engine: Option<Arc<EngineHandle>> = if use_service {
+        None
+    } else {
+        Some(Arc::new(EngineHandle::start(cfg.clone())))
+    };
 
     let engine_for_tray = engine.clone();
     let engine_for_hotkey = engine.clone();
@@ -480,6 +701,9 @@ pub fn run() {
             set_activation_mode,
             check_hidhide_status,
             get_hidhide_diagnostics,
+            get_service_status,
+            set_background_service_enabled,
+            check_reboot_pending,
             install_hidhide,
             install_vigem,
         ])
@@ -603,43 +827,44 @@ pub fn run() {
                             }
                         }
                         "enabled" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.enabled = !c.enabled;
-                            let _ = save_config(&c);
+                            let c = mutate_config_shared(&engine_for_tray, |c| {
+                                c.enabled = !c.enabled;
+                            });
                             let _ = enabled_ref.set_checked(c.enabled);
                             let _ = app.emit("gyroflip://toggled", c.enabled);
                         }
                         "mode_always" => {
-                            let mut c = engine_for_tray.config.lock();
-                            let next_always = c.activation_input != ActivationInput::Always;
-                            c.activation_input = if next_always {
-                                ActivationInput::Always
-                            } else {
-                                ActivationInput::Lt
-                            };
-                            let _ = save_config(&c);
+                            let c = mutate_config_shared(&engine_for_tray, |c| {
+                                let next_always = c.activation_input != ActivationInput::Always;
+                                c.activation_input = if next_always {
+                                    ActivationInput::Always
+                                } else {
+                                    ActivationInput::Lt
+                                };
+                            });
+                            let next_always = c.activation_input == ActivationInput::Always;
                             let _ = always_ref.set_checked(next_always);
                             let _ = hold_ref.set_enabled(!next_always);
                             let _ = toggle_ref.set_enabled(!next_always);
                             let _ = hold_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Hold);
                             let _ = toggle_ref.set_checked(!next_always && c.activation_mode == ActivationMode::Toggle);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            let _ = app.emit("gyroflip://config_changed", c);
                         }
                         "mode_hold" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.activation_mode = ActivationMode::Hold;
-                            let _ = save_config(&c);
+                            let c = mutate_config_shared(&engine_for_tray, |c| {
+                                c.activation_mode = ActivationMode::Hold;
+                            });
                             let _ = hold_ref.set_checked(true);
                             let _ = toggle_ref.set_checked(false);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            let _ = app.emit("gyroflip://config_changed", c);
                         }
                         "mode_toggle" => {
-                            let mut c = engine_for_tray.config.lock();
-                            c.activation_mode = ActivationMode::Toggle;
-                            let _ = save_config(&c);
+                            let c = mutate_config_shared(&engine_for_tray, |c| {
+                                c.activation_mode = ActivationMode::Toggle;
+                            });
                             let _ = hold_ref.set_checked(false);
                             let _ = toggle_ref.set_checked(true);
-                            let _ = app.emit("gyroflip://config_changed", c.clone());
+                            let _ = app.emit("gyroflip://config_changed", c);
                         }
                         "calibrate" => {
                             if let Some(win) = app.get_webview_window("main") {
@@ -651,14 +876,16 @@ pub fn run() {
                         "autostart" => {
                             let next = !is_start_with_windows_enabled();
                             if set_start_with_windows(next).is_ok() {
-                                let mut c = engine_for_tray.config.lock();
-                                c.start_with_windows = next;
-                                let _ = save_config(&c);
+                                mutate_config_shared(&engine_for_tray, |c| {
+                                    c.start_with_windows = next;
+                                });
                                 let _ = autostart_ref.set_checked(next);
                             }
                         }
                         "exit" => {
-                            engine_for_tray.stop();
+                            if let Some(eng) = engine_for_tray.as_ref() {
+                                eng.stop();
+                            }
                             app.exit(0);
                         }
                         _ => {}
@@ -678,7 +905,9 @@ pub fn run() {
         .expect("error while building GyroFlip")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                engine_for_exit.stop();
+                if let Some(eng) = engine_for_exit.as_ref() {
+                    eng.stop();
+                }
             }
         });
 }

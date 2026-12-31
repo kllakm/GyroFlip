@@ -61,14 +61,19 @@ Write-Host "=== [2/4] Building Rust Engine & Tauri App (src-engine) ===" -Foregr
 Push-Location (Join-Path $Root "src-engine")
 cargo build --release --features tauri/custom-protocol
 $EngineExe = Join-Path $Root "src-engine\target\release\GyroFlip.exe"
+$ServiceExe = Join-Path $Root "src-engine\target\release\GyroFlipService.exe"
 if (-not (Test-Path $EngineExe)) {
     throw "Expected GyroFlip.exe at $EngineExe"
+}
+if (-not (Test-Path $ServiceExe)) {
+    throw "Expected GyroFlipService.exe at $ServiceExe"
 }
 Pop-Location
 
 Write-Host "=== [3/4] Fetching / Caching Signed Driver Installers ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
 Copy-Item $EngineExe (Join-Path $PayloadDir "GyroFlip.exe") -Force
+Copy-Item $ServiceExe (Join-Path $PayloadDir "GyroFlipService.exe") -Force
 
 $VigemDest = Join-Path $PayloadDir "ViGEmBusSetup_x64.msi"
 $HidHideDest = Join-Path $PayloadDir "HidHide_x64.exe"

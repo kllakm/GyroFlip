@@ -54,6 +54,16 @@ fn ensure_single_instance() -> bool {
     true
 }
 
+fn is_service_installed() -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("sc.exe")
+        .args(["query", "GyroFlipService"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 fn ensure_elevated() -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
@@ -89,8 +99,11 @@ fn ensure_elevated() -> bool {
 }
 
 fn main() {
-    if !ensure_elevated() {
-        return;
+    // Only elevate in standalone/portable mode when GyroFlipService is not installed
+    if !is_service_installed() && !gyroflip::service_ipc::is_service_reachable() {
+        if !ensure_elevated() {
+            return;
+        }
     }
     if !ensure_single_instance() {
         return;
