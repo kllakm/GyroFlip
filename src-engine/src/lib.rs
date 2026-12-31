@@ -161,6 +161,7 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
         let file: Vec<u16> = format!("{}\0", temp_exe.display()).encode_utf16().collect();
         let params: Vec<u16> = "/exenoui /qn /norestart\0".encode_utf16().collect();
 
+        let mut exit_code: u32 = 1;
         unsafe {
             let mut sei = SHELLEXECUTEINFOW {
                 cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -175,7 +176,30 @@ async fn install_hidhide(state: State<'_, AppState>) -> Result<bool, String> {
                 .map_err(|e| format!("Elevation/launch cancelled or failed: {e}"))?;
             if !sei.hProcess.is_invalid() {
                 WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = windows::Win32::System::Threading::GetExitCodeProcess(
+                    sei.hProcess,
+                    &mut exit_code,
+                );
                 let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+            }
+        }
+
+        // If silent install failed (e.g. 1604 suspended), retry with visible UI so user can repair/complete
+        if exit_code != 0 && exit_code != 3010 && hidhide::locate_hidhide_cli().is_none() {
+            unsafe {
+                let mut sei = SHELLEXECUTEINFOW {
+                    cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_NOCLOSEPROCESS,
+                    lpVerb: PCWSTR(verb.as_ptr()),
+                    lpFile: PCWSTR(file.as_ptr()),
+                    lpParameters: PCWSTR::null(),
+                    nShow: windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                if ShellExecuteExW(&mut sei).is_ok() && !sei.hProcess.is_invalid() {
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+                    let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+                }
             }
         }
 
@@ -221,6 +245,7 @@ async fn install_vigem() -> Result<bool, String> {
         let file: Vec<u16> = format!("{}\0", temp_exe.display()).encode_utf16().collect();
         let params: Vec<u16> = "/exenoui /qn /norestart\0".encode_utf16().collect();
 
+        let mut exit_code: u32 = 1;
         unsafe {
             let mut sei = SHELLEXECUTEINFOW {
                 cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -235,7 +260,30 @@ async fn install_vigem() -> Result<bool, String> {
                 .map_err(|e| format!("Elevation/launch cancelled or failed: {e}"))?;
             if !sei.hProcess.is_invalid() {
                 WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = windows::Win32::System::Threading::GetExitCodeProcess(
+                    sei.hProcess,
+                    &mut exit_code,
+                );
                 let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+            }
+        }
+
+        // If silent install failed (e.g. 1604 suspended), retry with visible UI so user can repair/complete
+        if exit_code != 0 && exit_code != 3010 && crate::vigem::VigemFeeder::connect().is_err() {
+            unsafe {
+                let mut sei = SHELLEXECUTEINFOW {
+                    cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_NOCLOSEPROCESS,
+                    lpVerb: PCWSTR(verb.as_ptr()),
+                    lpFile: PCWSTR(file.as_ptr()),
+                    lpParameters: PCWSTR::null(),
+                    nShow: windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                if ShellExecuteExW(&mut sei).is_ok() && !sei.hProcess.is_invalid() {
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+                    let _ = windows::Win32::Foundation::CloseHandle(sei.hProcess);
+                }
             }
         }
 

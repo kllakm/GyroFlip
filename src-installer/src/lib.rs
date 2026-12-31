@@ -269,20 +269,37 @@ fn start_install(
                     fail(format!("Failed to extract ViGEmBus installer: {e}"));
                     return;
                 }
-                Command::new(&exe_path)
+                let s = Command::new(&exe_path)
                     .args(["/exenoui", "/qn", "/norestart"])
                     .creation_flags(CREATE_NO_WINDOW)
-                    .status()
+                    .status();
+                match s {
+                    Ok(res) if res.success() || res.code() == Some(3010) => Ok(res),
+                    _ => {
+                        // Fallback to interactive/repair UI if silent install was suspended (1604) or blocked
+                        update("drivers", 0.30, "Continuing ViGEmBus setup in interactive mode...");
+                        Command::new(&exe_path).status()
+                    }
+                }
             } else {
                 let msi_path = temp_dir.join("ViGEmBusSetup_x64.msi");
                 if let Err(e) = fs::write(&msi_path, PAYLOAD_VIGEM) {
                     fail(format!("Failed to extract ViGEmBus installer: {e}"));
                     return;
                 }
-                Command::new("msiexec.exe")
+                let s = Command::new("msiexec.exe")
                     .args(["/i", &msi_path.to_string_lossy(), "/qn", "/norestart"])
                     .creation_flags(CREATE_NO_WINDOW)
-                    .status()
+                    .status();
+                match s {
+                    Ok(res) if res.success() || res.code() == Some(3010) => Ok(res),
+                    _ => {
+                        update("drivers", 0.30, "Continuing ViGEmBus setup in interactive mode...");
+                        Command::new("msiexec.exe")
+                            .args(["/i", &msi_path.to_string_lossy()])
+                            .status()
+                    }
+                }
             };
             match status {
                 Ok(s) if s.success() || s.code() == Some(3010) => {
