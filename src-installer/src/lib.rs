@@ -5,8 +5,11 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Manager, State};
 use windows::core::PCWSTR;
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW,
     RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
@@ -628,6 +631,30 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(SetupState { progress })
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(hwnd) = win.hwnd() {
+                    unsafe {
+                        let dark: i32 = 1;
+                        let _ = DwmSetWindowAttribute(
+                            windows::Win32::Foundation::HWND(hwnd.0),
+                            DWMWA_USE_IMMERSIVE_DARK_MODE,
+                            &dark as *const i32 as *const _,
+                            std::mem::size_of::<i32>() as u32,
+                        );
+                        // DWMWA_COLOR_NONE (0xFFFFFFFE) removes the 1px white DWM border on Windows 11
+                        let no_border: u32 = 0xFFFF_FFFE;
+                        let _ = DwmSetWindowAttribute(
+                            windows::Win32::Foundation::HWND(hwnd.0),
+                            DWMWA_BORDER_COLOR,
+                            &no_border as *const u32 as *const _,
+                            std::mem::size_of::<u32>() as u32,
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_setup_info,
             get_progress,
