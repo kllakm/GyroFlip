@@ -106,6 +106,8 @@ export function App() {
   const [onboardingStep, setOnboardingStep] = useState<number>(0);
   const [lastTriggerInput, setLastTriggerInput] = useState<ActivationInput>('lt');
   const [focusedInput, setFocusedInput] = useState<ActivationInput>('lt');
+  const [focusedSystemIdx, setFocusedSystemIdx] = useState<number>(0);
+  const [usingControllerNav, setUsingControllerNav] = useState<boolean>(false);
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const [serviceStatus, setServiceStatus] = useState<ServiceStatusInfo>({
     installed: false,
@@ -115,6 +117,8 @@ export function App() {
   const [togglingService, setTogglingService] = useState<boolean>(false);
   const [serviceStoppedModal, setServiceStoppedModal] = useState<boolean>(false);
   const [serviceMsg, setServiceMsg] = useState<string | null>(null);
+  const serviceLocked =
+    serviceStatus.installed && (!serviceStatus.running || serviceStatus.disabled);
   const prevButtonsRef = React.useRef<number>(0);
   const uiStateRef = React.useRef({
     activeTab,
@@ -124,6 +128,9 @@ export function App() {
     onboardingStep,
     calibrated: config.calibration.calibrated,
     focusedInput,
+    focusedSystemIdx,
+    serviceStatus,
+    serviceLocked,
     config,
     lastTriggerInput,
   });
@@ -135,12 +142,12 @@ export function App() {
     onboardingStep,
     calibrated: config.calibration.calibrated,
     focusedInput,
+    focusedSystemIdx,
+    serviceStatus,
+    serviceLocked,
     config,
     lastTriggerInput,
   };
-
-  const serviceLocked =
-    serviceStatus.installed && (!serviceStatus.running || serviceStatus.disabled);
 
   const appWindow = getCurrentWindow();
 
@@ -176,6 +183,11 @@ export function App() {
       setWizardOpen(true);
     });
 
+    const onMouseMove = () => {
+      setUsingControllerNav((prev) => (prev ? false : prev));
+    };
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+
     let inFlight = false;
     const timer = setInterval(async () => {
       if (inFlight) return;
@@ -188,12 +200,20 @@ export function App() {
         prevButtonsRef.current = curr;
 
         const rising = (mask: number) => (curr & mask) !== 0 && (prev & mask) === 0;
+        const anyRising = (curr & ~prev) !== 0;
+        if (anyRising && tel.connected_physical) {
+          setUsingControllerNav(true);
+        }
         const aPressed = rising(0x1000);
         const bPressed = rising(0x2000);
         const lbPressed = rising(0x0100);
         const rbPressed = rising(0x0200);
-        const dpadPrev = rising(0x0001) || rising(0x0004); // Up / Left
-        const dpadNext = rising(0x0002) || rising(0x0008); // Down / Right
+        const dpadUp = rising(0x0001);
+        const dpadDown = rising(0x0002);
+        const dpadLeft = rising(0x0004);
+        const dpadRight = rising(0x0008);
+        const dpadPrev = dpadUp || dpadLeft;
+        const dpadNext = dpadDown || dpadRight;
 
         const stSnapshot = uiStateRef.current;
 
@@ -249,6 +269,46 @@ export function App() {
             } else {
               handleSelectInput(stSnapshot.focusedInput);
             }
+          } else if (stSnapshot.activeTab === 'calibration' && aPressed) {
+            invoke('reset_calibration').catch(() => {});
+            setCalStatus({
+              stage: 'idle',
+              progress: 0,
+              message: 'Leave the right stick centered, then press A or click Continue.',
+              candidate_count: 0,
+              result: null,
+            });
+            setWizardOpen(true);
+          } else if (stSnapshot.activeTab === 'system') {
+            const maxIdx = stSnapshot.serviceStatus.installed ? 6 : 5;
+            if (dpadUp || dpadDown) {
+              const dir = dpadDown ? 1 : -1;
+              setFocusedSystemIdx((i) => (i + dir + (maxIdx + 1)) % (maxIdx + 1));
+            } else if (
+              (dpadLeft || dpadRight) &&
+              stSnapshot.focusedSystemIdx === (stSnapshot.serviceStatus.installed ? 5 : 4) &&
+              stSnapshot.config.activation_input !== 'always'
+            ) {
+              const delta = dpadRight ? 10 : -10;
+              const nextVal = Math.max(5, Math.min(240, stSnapshot.config.trigger_threshold + delta));
+              updateConfig({ ...stSnapshot.config, trigger_threshold: nextVal });
+            } else if (aPressed) {
+              const idx = stSnapshot.focusedSystemIdx;
+              const hasSvc = stSnapshot.serviceStatus.installed;
+              if (idx === 0) {
+                updateConfig({ ...stSnapshot.config, auto_hidhide: !stSnapshot.config.auto_hidhide });
+              } else if (hasSvc && idx === 1) {
+                handleToggleBackgroundService(stSnapshot.serviceLocked);
+              } else if (idx === (hasSvc ? 2 : 1)) {
+                updateConfig({ ...stSnapshot.config, minimize_to_tray: !stSnapshot.config.minimize_to_tray });
+              } else if (idx === (hasSvc ? 3 : 2)) {
+                updateConfig({ ...stSnapshot.config, mouse_like_gyro: !stSnapshot.config.mouse_like_gyro });
+              } else if (idx === (hasSvc ? 4 : 3)) {
+                updateConfig({ ...stSnapshot.config, start_with_windows: !stSnapshot.config.start_with_windows });
+              } else if (idx === (hasSvc ? 6 : 5)) {
+                setShowOnboarding(true);
+              }
+            }
           }
         }
 
@@ -267,6 +327,7 @@ export function App() {
     }, 33);
 
     return () => {
+      window.removeEventListener('mousemove', onMouseMove);
       clearInterval(timer);
       unlistenToggle.then((f) => f());
       unlistenCfg.then((f) => f());
@@ -551,17 +612,13 @@ export function App() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center gap-1.5 px-2 py-1 transition-all cursor-pointer ${
-                  isActive ? 'text-[#298CFF]' : 'text-[#7F8691] hover:text-[#EAECEF]'
+                className={`flex flex-row items-center gap-2 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  isActive
+                    ? 'text-[#298CFF] bg-[#1E90FF]/10 shadow-[0_0_14px_rgba(30,144,255,0.22)]'
+                    : 'text-[#7F8691] hover:text-[#EAECEF]'
                 }`}
               >
-                <div
-                  className={`p-1.5 rounded-lg transition-all ${
-                    isActive ? 'bg-[#1E90FF]/15 shadow-[0_0_14px_rgba(30,144,255,0.28)]' : ''
-                  }`}
-                >
-                  {tab.icon}
-                </div>
+                {tab.icon}
                 <span className="text-xs font-medium tracking-wide">{tab.label}</span>
               </button>
             );
@@ -605,7 +662,13 @@ export function App() {
       )}
 
       {/* Main Content Area with Left Curved Mode Rail */}
-      <div className="flex-1 relative flex items-center justify-center px-6 overflow-hidden">
+      <div
+        className={`flex-1 relative flex justify-center px-6 ${
+          activeTab === 'system'
+            ? 'items-start overflow-y-auto py-3'
+            : 'items-center overflow-hidden'
+        }`}
+      >
         {/* Left Floating Mode Rail */}
         <div
           title={
@@ -651,6 +714,7 @@ export function App() {
             <ControllerDiagram
               selected={config.activation_input}
               focused={focusedInput}
+              showFocusRing={usingControllerNav && activeTab === 'activation'}
               onSelect={(input) => {
                 setFocusedInput(input);
                 handleSelectInput(input);
@@ -698,9 +762,16 @@ export function App() {
                   });
                   setWizardOpen(true);
                 }}
-                className="w-full py-3 px-5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.28)] transition-all cursor-pointer"
+                className={`w-full py-3 px-5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.28)] transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  usingControllerNav && activeTab === 'calibration' ? 'ring-2 ring-white/80' : ''
+                }`}
               >
-                {config.calibration.calibrated ? 'Recalibrate Right Stick' : 'Start Guided Calibration'}
+                {telemetry.connected_physical && (
+                  <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">A</kbd>
+                )}
+                <span>
+                  {config.calibration.calibrated ? 'Recalibrate Right Stick' : 'Start Guided Calibration'}
+                </span>
               </button>
             </div>
 
@@ -785,221 +856,261 @@ export function App() {
         )}
 
         {activeTab === 'system' && (
-          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
-            <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3 text-xs">
-              <div className="flex items-center justify-between gap-3">
-                <label className="flex-1 flex items-center justify-between cursor-pointer">
+          <div className="w-full max-w-4xl pl-20 pr-2 flex flex-col gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+              {/* Card 1: Drivers & Cloaking */}
+              <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3">
+                <div
+                  className={`flex items-center justify-between gap-3 rounded-xl p-1.5 -m-1.5 transition-all ${
+                    usingControllerNav && focusedSystemIdx === 0 ? 'ring-2 ring-[#1E90FF] bg-white/5' : ''
+                  }`}
+                >
+                  <label className="flex-1 flex items-center justify-between cursor-pointer">
+                    <div>
+                      <div className="font-medium text-[#EAECEF]">Auto-Cloak Physical XInput (HidHide)</div>
+                      <div className="text-[#7F8691] text-[11px]">
+                        {hidhideAvailable
+                          ? 'HidHideCLI.exe detected • hides physical pad from games'
+                          : hidhideMsg
+                          ? hidhideMsg
+                          : 'HidHide driver not installed • install to prevent double input'}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={config.auto_hidhide}
+                      onChange={(e) => updateConfig({ ...config, auto_hidhide: e.target.checked })}
+                      className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
+                    />
+                  </label>
+                  {!hidhideAvailable && (
+                    <button
+                      onClick={handleInstallHidhide}
+                      disabled={installingHidhide}
+                      className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {installingHidhide && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {installingHidhide ? 'Installing...' : 'Install'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="h-px bg-white/5" />
+
+                <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-medium text-[#EAECEF]">Auto-Cloak Physical XInput (HidHide)</div>
+                    <div className="font-medium text-[#EAECEF]">Virtual Controller Driver (ViGEmBus)</div>
                     <div className="text-[#7F8691] text-[11px]">
-                      {hidhideAvailable
-                        ? 'HidHideCLI.exe detected • hides physical pad from games'
-                        : hidhideMsg
-                        ? hidhideMsg
-                        : 'HidHide driver not installed • install to prevent double input'}
+                      {telemetry.vigem_connected
+                        ? 'ViGEmBus connected • virtual Xbox 360 controller active'
+                        : vigemMsg
+                        ? vigemMsg
+                        : telemetry.error_text || 'ViGEmBus not connected • required to output inverted gyro'}
+                    </div>
+                  </div>
+                  {!telemetry.vigem_connected && (
+                    <button
+                      onClick={handleInstallVigem}
+                      disabled={installingVigem}
+                      className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {installingVigem && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {installingVigem ? 'Installing...' : 'Install'}
+                    </button>
+                  )}
+                </div>
+
+                {serviceStatus.installed && (
+                  <>
+                    <div className="h-px bg-white/5" />
+                    <div
+                      className={`flex items-center justify-between gap-3 rounded-xl p-1.5 -m-1.5 transition-all ${
+                        usingControllerNav && focusedSystemIdx === 1 ? 'ring-2 ring-[#1E90FF] bg-white/5' : ''
+                      }`}
+                    >
+                      <div>
+                        <div className="font-medium text-[#EAECEF]">GyroFlip Service</div>
+                        <div className="text-[#7F8691] text-[11px]">
+                          {serviceLocked
+                            ? 'Turned off — physical controller exposed & controls paused'
+                            : 'Running in background — cloaks physical pad & feeds Xbox 360'}
+                        </div>
+                        {serviceMsg && (
+                          <div className="text-[11px] text-amber-400 mt-1">{serviceMsg}</div>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => handleToggleBackgroundService(serviceLocked)}
+                        disabled={togglingService}
+                        className={`px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                          serviceLocked
+                            ? 'bg-[#1E90FF] hover:bg-[#298CFF] text-white'
+                            : 'bg-[#2A2E35] hover:bg-[#353A43] text-[#EAECEF] border border-white/10'
+                        }`}
+                      >
+                        {togglingService && <Loader2 className="w-3 h-3 animate-spin" />}
+                        {togglingService ? 'Updating...' : serviceLocked ? 'Turn On' : 'Turn Off'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                <div className="h-px bg-white/5" />
+
+                <label
+                  className={`flex items-center justify-between cursor-pointer rounded-xl p-1.5 -m-1.5 transition-all ${
+                    usingControllerNav && focusedSystemIdx === (serviceStatus.installed ? 2 : 1)
+                      ? 'ring-2 ring-[#1E90FF] bg-white/5'
+                      : ''
+                  }`}
+                >
+                  <div>
+                    <div className="font-medium text-[#EAECEF]">Minimize to System Tray on Close</div>
+                    <div className="text-[#7F8691] text-[11px]">
+                      {serviceStatus.installed
+                        ? 'Keep window in tray on X (service stays running either way)'
+                        : 'Keep GyroFlip running in the system tray when clicking X'}
                     </div>
                   </div>
                   <input
                     type="checkbox"
-                    checked={config.auto_hidhide}
-                    onChange={(e) => updateConfig({ ...config, auto_hidhide: e.target.checked })}
+                    checked={config.minimize_to_tray}
+                    onChange={(e) =>
+                      updateConfig({ ...config, minimize_to_tray: e.target.checked })
+                    }
                     className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
                   />
                 </label>
-                {!hidhideAvailable && (
-                  <button
-                    onClick={handleInstallHidhide}
-                    disabled={installingHidhide}
-                    className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {installingHidhide && <Loader2 className="w-3 h-3 animate-spin" />}
-                    {installingHidhide ? 'Installing...' : 'Install'}
-                  </button>
-                )}
               </div>
 
-              <div className="h-px bg-white/5" />
-
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-medium text-[#EAECEF]">Virtual Controller Driver (ViGEmBus)</div>
-                  <div className="text-[#7F8691] text-[11px]">
-                    {telemetry.vigem_connected
-                      ? 'ViGEmBus connected • virtual Xbox 360 controller active'
-                      : vigemMsg
-                      ? vigemMsg
-                      : telemetry.error_text || 'ViGEmBus not connected • required to output inverted gyro'}
-                  </div>
-                </div>
-                {!telemetry.vigem_connected && (
-                  <button
-                    onClick={handleInstallVigem}
-                    disabled={installingVigem}
-                    className="px-3 py-1.5 rounded-lg bg-[#1E90FF] hover:bg-[#298CFF] disabled:opacity-50 text-[11px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {installingVigem && <Loader2 className="w-3 h-3 animate-spin" />}
-                    {installingVigem ? 'Installing...' : 'Install'}
-                  </button>
-                )}
-              </div>
-
-              <div className="h-px bg-white/5" />
-
-              {serviceStatus.installed && (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-medium text-[#EAECEF]">GyroFlip Service</div>
-                      <div className="text-[#7F8691] text-[11px]">
-                        {serviceLocked
-                          ? 'Turned off — physical Vader 5 Pro is exposed directly and all app controls are paused'
-                          : 'Running in background — cloaks physical controller and provides virtual Xbox 360 output'}
-                      </div>
-                      {serviceMsg && (
-                        <div className="text-[11px] text-amber-400 mt-1">{serviceMsg}</div>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleToggleBackgroundService(serviceLocked)}
-                      disabled={togglingService}
-                      className={`px-3.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
-                        serviceLocked
-                          ? 'bg-[#1E90FF] hover:bg-[#298CFF] text-white'
-                          : 'bg-[#2A2E35] hover:bg-[#353A43] text-[#EAECEF] border border-white/10'
-                      }`}
-                    >
-                      {togglingService && <Loader2 className="w-3 h-3 animate-spin" />}
-                      {togglingService
-                        ? 'Updating...'
-                        : serviceLocked
-                        ? 'Turn On'
-                        : 'Turn Off'}
-                    </button>
-                  </div>
-
-                  <div className="h-px bg-white/5" />
-                </>
-              )}
-
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="font-medium text-[#EAECEF]">Minimize to System Tray on Close</div>
-                  <div className="text-[#7F8691] text-[11px]">
-                    {serviceStatus.installed
-                      ? 'Keep window in system tray when clicking X (service stays running either way)'
-                      : 'Keep GyroFlip running in the system tray when clicking X'}
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.minimize_to_tray}
-                  onChange={(e) =>
-                    updateConfig({ ...config, minimize_to_tray: e.target.checked })
-                  }
-                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
-                />
-              </label>
-
-              <div className="h-px bg-white/5" />
-
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Response</div>
-                  <div className="text-[#7F8691] text-[11px]">
-                    Lifts fine micro-movements past game deadzones and accelerates fast flicks like a mouse
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.mouse_like_gyro}
-                  onChange={(e) => updateConfig({ ...config, mouse_like_gyro: e.target.checked })}
-                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
-                />
-              </label>
-
-              <div className="h-px bg-white/5" />
-
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="font-medium text-[#EAECEF]">Start with Windows</div>
-                  <div className="text-[#7F8691] text-[11px]">Launch minimized to system tray on login</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.start_with_windows}
-                  onChange={(e) => updateConfig({ ...config, start_with_windows: e.target.checked })}
-                  className="accent-[#1E90FF] w-4 h-4 cursor-pointer"
-                />
-              </label>
-
-              <div className="h-px bg-white/5" />
-
-              <div className={config.activation_input === 'always' ? 'opacity-45' : ''}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-medium text-[#EAECEF]">
-                    In-App Trigger Threshold (LT / RT)
-                  </span>
-                  <span className="font-mono text-[#298CFF]">{config.trigger_threshold} / 255</span>
-                </div>
-                <div className="text-[11px] text-[#7F8691] mb-1.5">
-                  {config.activation_input === 'always'
-                    ? 'Disabled while Always Active is enabled'
-                    : 'Only applies when LT or RT is selected in Hold / Toggle mode'}
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={240}
-                  disabled={config.activation_input === 'always'}
-                  value={config.trigger_threshold}
-                  onChange={(e) =>
-                    updateConfig({ ...config, trigger_threshold: Number(e.target.value) })
-                  }
-                  className={`w-full accent-[#1E90FF] ${
-                    config.activation_input === 'always' ? 'cursor-not-allowed' : 'cursor-pointer'
+              {/* Card 2: Gyro, Trigger & Diagnostics */}
+              <div className="pill-surface rounded-2xl p-4 flex flex-col gap-3">
+                <label
+                  className={`flex items-center justify-between cursor-pointer rounded-xl p-1.5 -m-1.5 transition-all ${
+                    usingControllerNav && focusedSystemIdx === (serviceStatus.installed ? 3 : 2)
+                      ? 'ring-2 ring-[#1E90FF] bg-white/5'
+                      : ''
                   }`}
-                />
-              </div>
-
-              <div className="h-px bg-white/5" />
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-medium text-[#EAECEF]">
-                    Flydigi Space Station Path (Optional Override)
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => setShowOnboarding(true)}
-                      className="text-[11px] text-[#7F8691] hover:text-[#EAECEF] cursor-pointer"
-                    >
-                      Welcome Guide
-                    </button>
-                    <button
-                      onClick={async () => {
-                        const d = await invoke<string>('get_hidhide_diagnostics');
-                        setHidhideDiag(d);
-                      }}
-                      className="text-[11px] text-[#298CFF] hover:underline cursor-pointer"
-                    >
-                      Run HidHide Diagnostics
-                    </button>
+                >
+                  <div>
+                    <div className="font-medium text-[#EAECEF]">Mouse-Like Gyro Response</div>
+                    <div className="text-[#7F8691] text-[11px]">
+                      Lifts fine micro-aim past game deadzones &amp; accelerates fast flicks
+                    </div>
                   </div>
+                  <input
+                    type="checkbox"
+                    checked={config.mouse_like_gyro}
+                    onChange={(e) => updateConfig({ ...config, mouse_like_gyro: e.target.checked })}
+                    className="accent-[#1E90FF] w-4 h-4 cursor-pointer ml-3"
+                  />
+                </label>
+
+                <div className="h-px bg-white/5" />
+
+                <label
+                  className={`flex items-center justify-between cursor-pointer rounded-xl p-1.5 -m-1.5 transition-all ${
+                    usingControllerNav && focusedSystemIdx === (serviceStatus.installed ? 4 : 3)
+                      ? 'ring-2 ring-[#1E90FF] bg-white/5'
+                      : ''
+                  }`}
+                >
+                  <div>
+                    <div className="font-medium text-[#EAECEF]">Start with Windows</div>
+                    <div className="text-[#7F8691] text-[11px]">Launch minimized to system tray on login</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.start_with_windows}
+                    onChange={(e) => updateConfig({ ...config, start_with_windows: e.target.checked })}
+                    className="accent-[#1E90FF] w-4 h-4 cursor-pointer"
+                  />
+                </label>
+
+                <div className="h-px bg-white/5" />
+
+                <div
+                  className={`rounded-xl p-1.5 -m-1.5 transition-all ${
+                    config.activation_input === 'always' ? 'opacity-45' : ''
+                  } ${
+                    usingControllerNav && focusedSystemIdx === (serviceStatus.installed ? 5 : 4)
+                      ? 'ring-2 ring-[#1E90FF] bg-white/5'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-medium text-[#EAECEF]">
+                      In-App Trigger Threshold (LT / RT)
+                    </span>
+                    <span className="font-mono text-[#298CFF]">{config.trigger_threshold} / 255</span>
+                  </div>
+                  <div className="text-[11px] text-[#7F8691] mb-1.5">
+                    {config.activation_input === 'always'
+                      ? 'Disabled while Always Active is enabled'
+                      : 'Only applies when LT or RT is selected in Hold / Toggle mode'}
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={240}
+                    disabled={config.activation_input === 'always'}
+                    value={config.trigger_threshold}
+                    onChange={(e) =>
+                      updateConfig({ ...config, trigger_threshold: Number(e.target.value) })
+                    }
+                    className={`w-full accent-[#1E90FF] ${
+                      config.activation_input === 'always' ? 'cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                  />
                 </div>
-                <input
-                  type="text"
-                  placeholder="Auto-detected if installed in Program Files"
-                  value={config.space_station_path}
-                  onChange={(e) => updateConfig({ ...config, space_station_path: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-lg bg-[#121417] border border-white/10 text-xs text-[#EAECEF] placeholder-[#7F8691]/60 focus:outline-none focus:border-[#1E90FF]"
-                />
-                {hidhideDiag && (
-                  <pre className="mt-2 p-2.5 rounded-lg bg-[#121417] border border-white/10 text-[10px] font-mono text-[#EAECEF]/85 max-h-28 overflow-auto whitespace-pre-wrap select-text">
-                    {hidhideDiag}
-                  </pre>
-                )}
+
+                <div className="h-px bg-white/5" />
+
+                <div
+                  className={`rounded-xl p-1.5 -m-1.5 transition-all ${
+                    usingControllerNav && focusedSystemIdx === (serviceStatus.installed ? 6 : 5)
+                      ? 'ring-2 ring-[#1E90FF] bg-white/5'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-medium text-[#EAECEF]">
+                      Space Station Path (Optional)
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => setShowOnboarding(true)}
+                        className="text-[11px] text-[#7F8691] hover:text-[#EAECEF] cursor-pointer"
+                      >
+                        Welcome Guide
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const d = await invoke<string>('get_hidhide_diagnostics');
+                          setHidhideDiag(d);
+                        }}
+                        className="text-[11px] text-[#298CFF] hover:underline cursor-pointer"
+                      >
+                        HidHide Diagnostics
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Auto-detected if installed in Program Files"
+                    value={config.space_station_path}
+                    onChange={(e) => updateConfig({ ...config, space_station_path: e.target.value })}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#121417] border border-white/10 text-xs text-[#EAECEF] placeholder-[#7F8691]/60 focus:outline-none focus:border-[#1E90FF]"
+                  />
+                </div>
               </div>
             </div>
+
+            {hidhideDiag && (
+              <pre className="p-2.5 rounded-xl bg-[#121417] border border-white/10 text-[10px] font-mono text-[#EAECEF]/85 max-h-28 overflow-auto whitespace-pre-wrap select-text">
+                {hidhideDiag}
+              </pre>
+            )}
           </div>
         )}
       </div>
@@ -1037,6 +1148,7 @@ export function App() {
           step={onboardingStep}
           setStep={setOnboardingStep}
           calibrated={config.calibration.calibrated}
+          controllerConnected={telemetry.connected_physical}
           onComplete={finishOnboarding}
         />
       )}
@@ -1118,26 +1230,35 @@ export function App() {
             <div className="w-full flex items-center gap-3 pt-1">
               <button
                 onClick={() => setWizardOpen(false)}
-                className="px-4 py-2.5 rounded-xl bg-[#2A2E35] hover:bg-[#343942] text-xs font-medium text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#2A2E35] hover:bg-[#343942] text-xs font-medium text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer flex items-center gap-2"
               >
-                Cancel (B)
+                {telemetry.connected_physical && (
+                  <kbd className="px-1.5 py-0.5 rounded-full border border-white/20 text-[10px] text-[#EAECEF]">B</kbd>
+                )}
+                <span>Cancel</span>
               </button>
 
               {(calStatus.stage === 'idle' || calStatus.stage === 'failed') && (
                 <button
                   onClick={() => invoke('start_calibration_center')}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  {calStatus.stage === 'failed' ? 'Retry (A)' : 'Continue (A)'}
+                  {telemetry.connected_physical && (
+                    <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">A</kbd>
+                  )}
+                  <span>{calStatus.stage === 'failed' ? 'Retry' : 'Continue'}</span>
                 </button>
               )}
 
               {calStatus.stage === 'waiting_for_up' && (
                 <button
                   onClick={() => invoke('start_calibration_up')}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  Capture Up (A)
+                  {telemetry.connected_physical && (
+                    <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">A</kbd>
+                  )}
+                  <span>Capture Up</span>
                 </button>
               )}
 
@@ -1147,9 +1268,12 @@ export function App() {
                     setWizardOpen(false);
                     setActiveTab('activation');
                   }}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  Finish (A)
+                  {telemetry.connected_physical && (
+                    <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">A</kbd>
+                  )}
+                  <span>Finish</span>
                 </button>
               )}
             </div>

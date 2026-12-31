@@ -5,6 +5,7 @@ import vader5ProImg from '../assets/vader5pro.png';
 interface ControllerDiagramProps {
   selected: ActivationInput;
   focused?: ActivationInput | null;
+  showFocusRing?: boolean;
   onSelect: (input: ActivationInput) => void;
   onToggleAlways: () => void;
 }
@@ -33,14 +34,15 @@ const CALLOUTS: CalloutDef[] = [
 export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
   selected,
   focused,
+  showFocusRing,
   onSelect,
   onToggleAlways,
 }) => {
   return (
-    <div className="relative flex flex-col items-center justify-center w-full max-w-[700px] mx-auto">
+    <div className="relative flex flex-col items-center justify-center w-full max-w-[min(860px,64vw)] mx-auto">
       <svg
         viewBox="0 0 700 390"
-        className="w-full h-auto max-h-[370px] overflow-visible drop-shadow-[0_20px_35px_rgba(0,0,0,0.65)]"
+        className="w-full h-auto max-h-[min(540px,56vh)] overflow-visible drop-shadow-[0_20px_35px_rgba(0,0,0,0.65)]"
       >
         <defs>
           <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -92,7 +94,7 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
         {/* Interactive Radial Callout Buttons */}
         {CALLOUTS.map((c) => {
           const isActive = selected === c.id;
-          const isFocused = focused === c.id;
+          const isFocused = Boolean(showFocusRing && focused === c.id);
           const stroke = isActive ? '#1E90FF' : isFocused ? '#EAECEF' : '#5E6572';
           const fill = isActive
             ? 'rgba(30, 144, 255, 0.16)'
@@ -183,8 +185,8 @@ export const ControllerDiagram: React.FC<ControllerDiagramProps> = ({
         className={`mt-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-3 ${
           selected === 'always'
             ? 'text-[#EAECEF]'
-            : focused === 'always'
-            ? 'text-[#EAECEF] bg-white/10'
+            : showFocusRing && focused === 'always'
+            ? 'text-[#EAECEF] ring-2 ring-[#1E90FF] bg-white/10'
             : 'text-[#7F8691] hover:text-[#EAECEF]'
         }`}
       >

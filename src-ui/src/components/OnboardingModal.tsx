@@ -5,6 +5,7 @@ interface OnboardingModalProps {
   step: number;
   setStep: (step: number) => void;
   calibrated: boolean;
+  controllerConnected: boolean;
   onComplete: (openCalibration: boolean) => void;
 }
 
@@ -12,6 +13,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   step,
   setStep,
   calibrated,
+  controllerConnected,
   onComplete,
 }) => {
   return (
@@ -171,6 +173,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 </p>
               </div>
             </div>
+
+            <div className="rounded-xl bg-[#1E90FF]/10 border border-[#1E90FF]/25 px-4 py-3 flex items-center gap-3 text-xs text-[#EAECEF]/90">
+              <Info className="w-4 h-4 text-[#298CFF] shrink-0" />
+              <span>
+                <strong className="text-[#EAECEF]">Game not detecting your controller?</strong> Open GyroFlip, turn your controller off then back on again—GyroFlip will automatically assign it to Player 1.
+              </span>
+            </div>
           </>
         )}
       </div>
@@ -179,9 +188,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       <div className="flex items-center justify-between">
         <button
           onClick={() => onComplete(false)}
-          className="text-xs text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer w-44 text-left"
+          className="text-xs text-[#7F8691] hover:text-[#EAECEF] transition-colors cursor-pointer w-44 text-left flex items-center gap-2"
         >
-          Skip Guide
+          {controllerConnected && (
+            <kbd className="px-1.5 py-0.5 rounded-full border border-white/20 text-[10px] text-[#EAECEF]">
+              B
+            </kbd>
+          )}
+          <span>Skip Guide</span>
         </button>
 
         <div className="flex items-center gap-3">
@@ -196,27 +210,33 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           {step < 2 ? (
             <button
               onClick={() => setStep(step + 1)}
-              className="px-7 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.3)] transition-all cursor-pointer"
+              className="px-7 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.3)] transition-all cursor-pointer flex items-center gap-2"
             >
-              Next
+              {controllerConnected && (
+                <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">
+                  A
+                </kbd>
+              )}
+              <span>Next</span>
             </button>
           ) : (
             <button
               onClick={() => onComplete(!calibrated)}
-              className="px-7 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.35)] transition-all cursor-pointer"
+              className="px-7 py-2.5 rounded-xl bg-[#1E90FF] hover:bg-[#298CFF] text-xs font-semibold text-white shadow-[0_0_20px_rgba(30,144,255,0.35)] transition-all cursor-pointer flex items-center gap-2"
             >
-              {calibrated ? 'Get Started' : 'Get Started & Calibrate'}
+              {controllerConnected && (
+                <kbd className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] text-white">
+                  A
+                </kbd>
+              )}
+              <span>{calibrated ? 'Get Started' : 'Get Started & Calibrate'}</span>
             </button>
           )}
         </div>
 
         <div className="w-44 flex items-center justify-end gap-3 text-[11px] text-[#7F8691]">
-          <span>D-Pad Navigate</span>
-          <span>
-            <kbd className="px-1.5 py-0.5 rounded-full border border-white/15 text-[10px]">A</kbd> Next
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 rounded-full border border-white/15 text-[10px]">B</kbd> Skip
+          <span className="flex items-center gap-1.5">
+            <kbd className="px-1.5 py-0.5 rounded-full border border-white/15 text-[10px]">D-Pad</kbd> Navigate
           </span>
         </div>
       </div>
