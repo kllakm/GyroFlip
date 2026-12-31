@@ -23,6 +23,7 @@ pub struct EngineTelemetry {
     pub hidhide_active: bool,
     pub activation_active: bool,
     pub toggle_latched: bool,
+    pub combined_rx: i16,
     pub combined_ry: i16,
     pub raw_stick_y: i16,
     pub gyro_y: i32,
@@ -209,6 +210,7 @@ fn run_engine_loop(
         // Poll physical XInput slot (auto-excluding ViGEm virtual slot)
         let phys_slot = xinput.find_physical_slot(virtual_slot);
         let mut connected_physical = false;
+        let mut combined_rx: i16 = 0;
         let mut combined_ry: i16 = 0;
         let mut output_ry: i16 = 0;
         let mut gyro_y: i32 = 0;
@@ -217,6 +219,7 @@ fn run_engine_loop(
         if let Some(slot) = phys_slot {
             if let Some(gp) = xinput.read_slot(slot) {
                 connected_physical = true;
+                combined_rx = gp.sThumbRX;
                 combined_ry = gp.sThumbRY;
 
                 let pressed = is_activation_pressed(&gp, cfg.activation_input, cfg.trigger_threshold);
@@ -276,6 +279,7 @@ fn run_engine_loop(
             t.hidhide_active = hidhide_active;
             t.activation_active = activation_active;
             t.toggle_latched = toggle_latched;
+            t.combined_rx = combined_rx;
             t.combined_ry = combined_ry;
             t.raw_stick_y = last_raw_stick_y;
             t.gyro_y = gyro_y;
@@ -289,6 +293,7 @@ fn run_engine_loop(
             t.hid_connected = hid_connected;
             t.activation_active = activation_active;
             t.toggle_latched = toggle_latched;
+            t.combined_rx = combined_rx;
             t.combined_ry = combined_ry;
             t.raw_stick_y = last_raw_stick_y;
             t.gyro_y = gyro_y;

@@ -47,6 +47,7 @@ export interface EngineTelemetry {
   hidhide_active: boolean;
   activation_active: boolean;
   toggle_latched: boolean;
+  combined_rx: number;
   combined_ry: number;
   raw_stick_y: number;
   gyro_y: number;

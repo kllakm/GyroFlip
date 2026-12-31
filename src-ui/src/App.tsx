@@ -65,6 +65,7 @@ const DEFAULT_TELEMETRY: EngineTelemetry = {
   hidhide_active: false,
   activation_active: false,
   toggle_latched: false,
+  combined_rx: 0,
   combined_ry: 0,
   raw_stick_y: 0,
   gyro_y: 0,
@@ -224,6 +225,40 @@ export function App() {
     const idx = TABS.findIndex((t) => t.id === activeTab);
     const nextIdx = (idx + dir + TABS.length) % TABS.length;
     setActiveTab(TABS[nextIdx].id);
+  };
+
+  const renderAxisCircle = (
+    title: string,
+    xVal: number,
+    yVal: number,
+    accent: string,
+    subtitle: string,
+  ) => {
+    const nx = Math.max(-1, Math.min(1, xVal / 32768));
+    // Positive Y in XInput is UP, which is negative SVG Y
+    const ny = -Math.max(-1, Math.min(1, yVal / 32768));
+    const r = 36;
+    const cx = 48 + nx * r;
+    const cy = 48 + ny * r;
+
+    return (
+      <div className="pill-surface rounded-xl p-3 flex flex-col items-center">
+        <div className="text-[11px] font-medium text-[#EAECEF]">{title}</div>
+        <div className="text-[10px] text-[#7F8691] mb-1.5">{subtitle}</div>
+        <svg viewBox="0 0 96 96" className="w-24 h-24">
+          <circle cx="48" cy="48" r="40" fill="#121417" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          <circle cx="48" cy="48" r="20" fill="none" stroke="rgba(255,255,255,0.05)" strokeDasharray="2 3" />
+          <line x1="8" y1="48" x2="88" y2="48" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          <line x1="48" y1="8" x2="48" y2="88" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          <circle cx="48" cy="48" r="2" fill="rgba(255,255,255,0.22)" />
+          <line x1="48" y1="48" x2={cx} y2={cy} stroke={accent} strokeWidth="1.5" opacity="0.65" />
+          <circle cx={cx} cy={cy} r="5" fill={accent} />
+        </svg>
+        <div className="font-mono text-[10px] text-[#7F8691] mt-1 tabular-nums">
+          Y: <span className="text-[#EAECEF]">{yVal}</span>
+        </div>
+      </div>
+    );
   };
 
   const renderAxisBar = (label: string, value: number, accent = '#1E90FF', subtitle?: string) => {
@@ -482,27 +517,27 @@ export function App() {
         )}
 
         {activeTab === 'monitor' && (
-          <div className="w-full max-w-lg pl-16 flex flex-col gap-3">
+          <div className="w-full max-w-xl pl-16 flex flex-col gap-2.5">
             <div className="grid grid-cols-4 gap-2 text-[11px]">
-              <div className="pill-surface rounded-xl p-2.5 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center">
                 <div className="text-[#7F8691]">Physical</div>
                 <div className={telemetry.connected_physical ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
                   {telemetry.connected_physical ? 'Connected' : 'Waiting'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2.5 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center">
                 <div className="text-[#7F8691]">Vendor HID</div>
                 <div className={telemetry.hid_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-[#7F8691] mt-0.5'}>
                   {telemetry.hid_connected ? 'Streaming' : 'Idle'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2.5 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center">
                 <div className="text-[#7F8691]">ViGEmBus</div>
                 <div className={telemetry.vigem_connected ? 'text-[#298CFF] font-semibold mt-0.5' : 'text-amber-400 mt-0.5'}>
                   {telemetry.vigem_connected ? 'Ready' : 'Missing'}
                 </div>
               </div>
-              <div className="pill-surface rounded-xl p-2.5 text-center">
+              <div className="pill-surface rounded-xl p-2 text-center">
                 <div className="text-[#7F8691]">Poll Rate</div>
                 <div className="text-[#EAECEF] font-mono font-semibold mt-0.5">
                   {telemetry.poll_hz} Hz
@@ -510,10 +545,18 @@ export function App() {
               </div>
             </div>
 
-            {renderAxisBar('Combined XInput RY', telemetry.combined_ry, '#7F8691', 'Stick + Gyro')}
-            {renderAxisBar('Raw Physical Stick Y', telemetry.raw_stick_y, '#EAECEF', 'HID Stream')}
-            {renderAxisBar('Isolated Gyro Y', telemetry.gyro_y, '#298CFF', 'Combined - Raw')}
-            {renderAxisBar('Virtual Output RY', telemetry.output_ry, '#1E90FF', 'Sent to Game')}
+            <div className="grid grid-cols-3 gap-2.5">
+              {renderAxisCircle('Physical Stick', telemetry.combined_rx, telemetry.raw_stick_y, '#EAECEF', 'Raw HID Y')}
+              {renderAxisCircle('Isolated Gyro', 0, telemetry.gyro_y, '#298CFF', 'Combined - Raw')}
+              {renderAxisCircle('Virtual Output', telemetry.combined_rx, telemetry.output_ry, '#1E90FF', 'Sent to Game')}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {renderAxisBar('Combined XInput RY', telemetry.combined_ry, '#7F8691', 'Stick + Gyro')}
+              {renderAxisBar('Raw Physical Stick Y', telemetry.raw_stick_y, '#EAECEF', 'HID Stream')}
+              {renderAxisBar('Isolated Gyro Y', telemetry.gyro_y, '#298CFF', 'Combined - Raw')}
+              {renderAxisBar('Virtual Output RY', telemetry.output_ry, '#1E90FF', 'Sent to Game')}
+            </div>
             {telemetry.error_text && (
               <div className="text-[11px] text-amber-400 px-2">{telemetry.error_text}</div>
             )}
