@@ -129,19 +129,6 @@ fn apply_mouse_like_gyro(val: i32) -> i32 {
     ((sign * curved).round() as i32).clamp(-32768, 32767)
 }
 
-fn restart_cloaked_xinput_nodes(hidden_instances: &[String]) {
-    use std::os::windows::process::CommandExt;
-    for inst in hidden_instances {
-        let upper = inst.to_ascii_uppercase();
-        if upper.contains("&MI_00") || upper.contains("&IG_00") {
-            let _ = std::process::Command::new("pnputil.exe")
-                .args(["/restart-device", inst])
-                .creation_flags(0x0800_0000)
-                .spawn();
-        }
-    }
-}
-
 fn detect_virtual_slot(xinput: &XInputPoller, slots_before: &[bool; 4]) -> Option<u32> {
     for _ in 0..16 {
         std::thread::sleep(Duration::from_millis(50));
@@ -174,13 +161,11 @@ fn run_engine_loop(
 
     // Engage HidHide cloak BEFORE plugging in ViGEmBus so only physical controllers are hidden.
     let mut hidhide_active = false;
-    let mut hidden_list: Vec<String> = Vec::new();
     let mut prev_connected = false;
     if config.lock().auto_hidhide {
         let hint = config.lock().space_station_path.clone();
         if let Ok(hidden) = hidhide::engage_cloak(&hint) {
             hidhide_active = !hidden.is_empty();
-            hidden_list = hidden;
         }
     }
 
@@ -201,26 +186,6 @@ fn run_engine_loop(
     } else {
         None
     };
-
-    // If the physical controller already held Slot 0 before HidHide cloaked it,
-    // atomically restart the cloaked XInput node (never disables) and immediately reconnect
-    // ViGEmBus during the teardown window so ViGEmBus claims Slot 0 (Player 1).
-    if hidhide_active && virtual_slot.is_some_and(|s| s != 0) && !hidden_list.is_empty() {
-        for _ in 0..2 {
-            drop(vigem.take());
-            restart_cloaked_xinput_nodes(&hidden_list);
-            std::thread::sleep(Duration::from_millis(120));
-            let slots_retry = xinput.connected_slots();
-            if let Ok(v) = VigemFeeder::connect() {
-                vigem = Some(v);
-                virtual_slot = detect_virtual_slot(&xinput, &slots_retry);
-            }
-            if virtual_slot == Some(0) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(350));
-        }
-    }
 
     let mut hid_stream: Option<HidStream> = None;
     let mut last_hid_attempt = Instant::now() - Duration::from_secs(10);
@@ -347,6 +312,16 @@ fn run_engine_loop(
             }
         } else {
             prev_pressed = false;
+            if prev_connected && virtual_slot.is_some_and(|s| s != 0) {
+                // Physical controller just disconnected/turned off; replug ViGEmBus so it claims Slot 0 (Player 1).
+                drop(vigem.take());
+                std::thread::sleep(Duration::from_millis(100));
+                let slots_now = xinput.connected_slots();
+                if let Ok(v) = VigemFeeder::connect() {
+                    vigem = Some(v);
+                    virtual_slot = detect_virtual_slot(&xinput, &slots_now);
+                }
+            }
         }
         prev_connected = connected_physical;
 
