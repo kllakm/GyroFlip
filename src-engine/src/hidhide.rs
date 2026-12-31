@@ -203,15 +203,69 @@ pub fn engage_cloak(space_station_hint: &str) -> Result<Vec<String>, String> {
         }
     }
 
+    let mut vid_pids: Vec<String> = Vec::new();
+    for (inst, _) in &candidates {
+        let upper = inst.to_ascii_uppercase();
+        if upper.contains("VIGEM") || upper.contains("ROOT\\") || upper.contains("VID_045E&PID_028E") {
+            continue;
+        }
+        if let Some(pos) = upper.find("VID_") {
+            let slice = &upper[pos..];
+            if slice.len() >= 17 && slice[8..].starts_with("&PID_") {
+                let vp = slice[..17].to_string();
+                if !vid_pids.contains(&vp) {
+                    vid_pids.push(vp);
+                }
+            }
+        }
+    }
+
+    // Also query PnP devices for USB\...&MI_00 (XnaComposite) and &IG_00 nodes that --dev-gaming omits.
+    for vp in &vid_pids {
+        let cmd = format!(
+            "Get-PnpDevice -PresentOnly | Where-Object {{ $_.InstanceId -match '{}' -and $_.InstanceId -match '(MI_00|IG_)' }} | Select-Object -ExpandProperty InstanceId",
+            vp
+        );
+        if let Ok(out) = Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &cmd])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    candidates.push((trimmed.to_string(), String::new()));
+                }
+            }
+        }
+    }
+
+    // Clean up any leftover non-XInput rules from older builds (e.g. MI_01, MI_03, root USB)
+    if let Ok(existing) = run_cli(&cli, &["--dev-list"]) {
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("--dev-hide ") {
+                let inst = rest.trim().trim_matches('"');
+                let upper = inst.to_ascii_uppercase();
+                if !upper.contains("&IG_") && !upper.contains("&MI_00") {
+                    let _ = run_cli(&cli, &["--dev-unhide", inst]);
+                }
+            }
+        }
+    }
+
     let mut to_hide = Vec::new();
     for (inst, _friendly) in candidates {
         let upper_inst = inst.to_ascii_uppercase();
 
-        // Only exclude ViGEmBus bus/root nodes; engage_cloak runs BEFORE VigemFeeder::connect()
-        // so all present gaming devices are physical controllers (including XInput Vader 5 Pro).
-        let is_vigem_bus = upper_inst.contains("VIGEM") || upper_inst.contains("ROOT\\");
+        // Only hide XInput / Gamepad nodes (IG_, MI_00); keep vendor HID (MI_01, MI_03) and root USB unhidden
+        // so Space Station and GyroFlip's raw stick HID reader stay unblocked.
+        let is_vigem_bus = upper_inst.contains("VIGEM")
+            || upper_inst.contains("ROOT\\")
+            || upper_inst.contains("VID_045E&PID_028E");
+        let is_xinput_node = upper_inst.contains("&IG_") || upper_inst.contains("&MI_00");
 
-        if !is_vigem_bus && !to_hide.contains(&inst) {
+        if !is_vigem_bus && is_xinput_node && !to_hide.contains(&inst) {
             if run_cli(&cli, &["--dev-hide", &inst]).is_ok() {
                 to_hide.push(inst);
             }

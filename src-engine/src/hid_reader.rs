@@ -133,10 +133,11 @@ pub fn enumerate_hid_candidates() -> Vec<HidDeviceInfo> {
                 .into_owned();
 
             if let Some(info) = probe_hid_device(&path) {
-                // Skip mice, keyboards, and ViGEmBus virtual Xbox 360 controller
+                // Skip mice, keyboards, ViGEmBus, and XInput (&IG_) interfaces (which contain merged stick+gyro)
                 let is_mouse_or_kb = info.usage_page == 0x01 && (info.usage == 0x02 || info.usage == 0x06);
                 let is_vigem = info.vendor_id == 0x045E && info.product_id == 0x028E;
-                if !is_mouse_or_kb && !is_vigem && info.input_report_len >= 2 {
+                let is_xinput_ig = info.path.to_ascii_uppercase().contains("&IG_");
+                if !is_mouse_or_kb && !is_vigem && !is_xinput_ig && info.input_report_len >= 2 {
                     list.push(info);
                 }
             }
