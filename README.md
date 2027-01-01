@@ -5,8 +5,34 @@
 <h1 align="center">OpenStation for Vader 5 Pro</h1>
 
 <p align="center">
+  <a href="https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/latest">
+    <img src="https://img.shields.io/github/v/release/kllakm/OpenStation-for-Vader-5-Pro?include_prereleases&style=for-the-badge&logo=github&label=Release&color=2563EB" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases">
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge" alt="Platform Windows 10/11 (x64)" />
+  </a>
+  <a href="#why-openstation">
+    <img src="https://img.shields.io/badge/Firmware-7.1.x%20%7C%207.2.x-107C41?style=for-the-badge" alt="Firmware 7.1.x and 7.2.x" />
+  </a>
+  <a href="#license">
+    <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License MIT" />
+  </a>
+  <a href="https://buymeacoffee.com/enufstyle">
+    <img src="https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Support OpenStation" />
+  </a>
+</p>
+
+<p align="center">
   <strong>A fast, open-source, driver-free Windows configurator for the Flydigi Vader 5 Pro.</strong><br />
   Replace bloated vendor software with full onboard profile control, native gyro response curves, hardware gyro Y-axis inversion on 7.2.2.8, trigger turbo toggle, live XInput testing, and automatic backups.
+</p>
+
+<p align="center">
+  <a href="https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/latest"><strong>Download Latest Release</strong></a>
+  ·
+  <a href="https://github.com/kllakm/OpenStation-for-Vader-5-Pro/issues"><strong>Report an Issue</strong></a>
+  ·
+  <a href="https://buymeacoffee.com/enufstyle"><strong>Buy Me a Coffee</strong></a>
 </p>
 
 ---
@@ -76,7 +102,17 @@ OpenStation builds on the protocol research and open-source documentation of:
 
 - **[FilipVajgand/openvader](https://github.com/FilipVajgand/openvader)** — Vader 5 Pro protocol reverse engineering and profile layout knowledge.
 - **[savely-krasovsky/flydigi-vader-5-pro-fw](https://github.com/savely-krasovsky/flydigi-vader-5-pro-fw)** — Vader 5 Pro firmware architecture, `XMUL v10` format, validation rules, and flasher research.
+- **[savely-krasovsky/flydigi-vader-5-pro-flasher](https://github.com/savely-krasovsky/flydigi-vader-5-pro-flasher)** — Reference USB flasher, verification, and official firmware rollback implementation.
 - **[AltMugen/Vader5-Control](https://github.com/AltMugen/Vader5-Control)** — `GPA6` / `7.2.2.8` compatibility insights and official firmware transition guidance.
+- **[mkaliaha/openflydigi](https://github.com/mkaliaha/openflydigi)** — Foundational Flydigi HID protocol, stick-curve reverse engineering, and safe CDN download guidelines.
+
+---
+
+## Support
+
+If OpenStation has been useful to you, consider supporting development:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Donate-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/enufstyle)
 
 ---
 
