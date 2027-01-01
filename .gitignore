@@ -1,9 +1,9 @@
 node_modules/
 target/
 dist/
-src-ui/dist/
+src-app/src-ui/dist/
+src-app/src-tauri/WebView2Loader.dll
 src-installer/ui/dist/
 src-installer/payload/
 delaylib/
-src-engine/WebView2Loader.dll
 *.log

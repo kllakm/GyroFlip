@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: #1B1E23;
+    color: #EAECEF;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(30, 144, 255, 0.55);
+  }
+
+  input[type="range"] {
+    accent-color: #1E90FF;
+  }
+}
+
+.os-bg {
+  background:
+    radial-gradient(ellipse 65% 48% at 52% 28%, rgba(30, 144, 255, 0.13) 0%, rgba(27, 30, 35, 0) 70%),
+    radial-gradient(circle at 50% 45%, #1F2329 0%, #1B1E23 48%, #121417 100%);
+}
+
+.os-card {
+  background: rgba(34, 38, 45, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(8px);
+}
+
+.os-card-hover {
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.os-card-hover:hover {
+  border-color: rgba(30, 144, 255, 0.45);
+  background: rgba(38, 43, 52, 0.92);
+}
+
+.os-btn-primary {
+  background: linear-gradient(180deg, #2B9BFF 0%, #1E90FF 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 16px rgba(30, 144, 255, 0.28);
+  transition: filter 120ms ease, transform 100ms ease;
+}
+
+.os-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.os-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.os-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.os-btn-ghost {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #D5D9E0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.os-btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.os-btn-ghost:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

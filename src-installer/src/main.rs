@@ -13,7 +13,7 @@ fn preload_webview2_loader() {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("GyroFlip");
+    let dir = base.join("OpenStation");
     let _ = fs::create_dir_all(&dir);
     let dll_path = dir.join("WebView2Loader.dll");
     if !dll_path.exists() {
@@ -33,5 +33,5 @@ fn main() {
     #[cfg(has_webview2_dll)]
     preload_webview2_loader();
 
-    gyroflip_setup::run();
+    openstation_setup::run();
 }
