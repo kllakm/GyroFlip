@@ -24,7 +24,7 @@
 
 <p align="center">
   <strong>A fast, open-source, driver-free Windows configurator for the Flydigi Vader 5 Pro.</strong><br />
-  Everything in one crisp native app: unlimited local profiles with drag-and-drop slot swapping and visual mapping previews, onboard shift layers, native gyro curves &amp; hardware Y-axis inversion on 7.2.2.8, independent trigger haptics, real-time RGB preview, an all-in-one live controller tester, and smart backups.
+  Everything in one crisp native app: unlimited local profiles with drag-and-drop slot swapping and visual mapping previews, onboard shift layers, real-time RGB preview, an all-in-one live controller tester, and smart backups.
 </p>
 
 <p align="center">
@@ -44,8 +44,6 @@
 - **Unlimited Local Profile Library & Drag-and-Drop Slot Manager** — move past the 4-slot onboard limit with ease. Save drafts or onboard slots to your PC, drag local profiles directly onto **Slots 1–4** (displaced slots are automatically archived to Local if not already saved so nothing is ever lost), drag between slots to reorder, search/rename/duplicate, and export or import individual `.ovprofile` files or a full PC-to-PC bundle (`openstation-profiles.json`).
 - **Instant Visual Mapping Previews** — click the **Eye** icon on any profile in your local library to inspect every custom remap, macro, turbo flag, and shift layer directly on the Vader 5 Pro diagram — plus stick deadzones, gyro target, and lighting effect — before loading it onto your controller.
 - **Onboard Shift Layers (`7.2.x`)** — add up to 3 color-coded shift layers (`Shift 1`–`Shift 3`) inside **Button Mapping** with **Hold to Shift** or **Toggle Layer** triggers, per-layer remaps & turbo, Base trigger indicators, and one-click jumping between layers.
-- **Hardware Gyro Y-Axis Inversion & Native Response Curves (`7.2.2.8`)** — flip gyro Y (or X) directly in the controller's onboard flash so it works on PC, Steam, and consoles with zero background software, and shape ramp-up feel with draggable 2-point curves (**Linear**, **Fast Ramp**, **Instant**, **Delayed**, **Custom**).
-- **Independent Trigger & Grip Vibration** — toggle **Follow Rumble (Wave)** on `7.2.2.8` with unpressed trigger vibration support and fire **Left Grip**, **Right Grip**, **Left Trigger**, and **Right Trigger** motors independently with instant response and no queued bursts.
 - **Real-Time 10-LED RGB Arch Preview & All-in-One Live Tester** — watch smooth 60 fps lighting previews directly on the controller's bottom light bar, and test everything on a single unified panel overlaying live thumbstick vectors, `1x–10x` zoom, and 36-sector circularity directly onto the sticks — alongside borderless sculpted shoulder/paddle cutouts, `Mapping` / `Original` output switching, grip vibration testing, and true hardware XInput polling rate (`Hz`).
 - **Driver-Free, Cross-Branch & Verified** — 100% user-mode Windows app (no ViGEmBus, no HidHide, no PawnIO) over USB-C or 2.4 GHz receiver. Automatically adapts between Legacy **7.1.x** (`layout 3.2`) and **7.2.x** (`XMUL v10` / `LGHT v2`), reading and writing native onboard records with byte-for-byte verification.
 - **Smart Auto-Backups, Guided Official Firmware Wizard & Clean Updates** — auto-backups only trigger when onboard profiles change, keep a tidy rolling cap of 5 `auto-*` files (never deleting `manual-*` or `pre-fw-backup-*`), and display real profile names. Includes a SHA-256-verified official `7.1.5.4 -> 7.2.2.8` upgrade wizard with automatic SI backup, GitHub release update checks, and clean in-place Setup updates.
