@@ -1040,6 +1040,8 @@ impl VirtualVaderGpa6 {
 
         let mut haptics = vec![0u8; 64];
         haptics[0] = 2;
+        haptics[23] = 1; // left grip GRIP_WAVE
+        haptics[25] = 1; // right grip GRIP_WAVE
         haptics[32] = 2;
 
         Self {
@@ -1191,14 +1193,45 @@ impl VaderTransport for VirtualVaderGpa6 {
                 // GPA6 set_dinput and rumble are fire-and-forget (no reply).
             }
             0x53 => {
+                let area = frame[4];
                 let channel = frame[5];
                 let mode = frame[6];
-                if channel == 0 {
-                    st.haptics[1] = mode;
-                } else if channel == 1 {
-                    st.haptics[12] = mode;
+                let param_len = (frame[3] as usize).saturating_sub(5).min(10);
+                let params = &frame[7..7 + param_len];
+                if area == 0 {
+                    let write_trigger = |hap: &mut Vec<u8>, off: usize| {
+                        hap[off] = mode;
+                        hap[off + 1..off + 11].fill(0);
+                        hap[off + 1..off + 1 + param_len].copy_from_slice(params);
+                    };
+                    match channel {
+                        0 => write_trigger(&mut st.haptics, 1),
+                        1 => write_trigger(&mut st.haptics, 12),
+                        2 => {
+                            write_trigger(&mut st.haptics, 1);
+                            write_trigger(&mut st.haptics, 12);
+                        }
+                        0x10 => st.haptics[23] = mode,
+                        0x11 => st.haptics[25] = mode,
+                        0x12 => {
+                            st.haptics[23] = mode;
+                            st.haptics[25] = mode;
+                        }
+                        _ => {}
+                    }
                 }
                 st.pending.push_back(Self::reply_normal(0x53, &[]));
+            }
+            0xFA => {
+                let op = frame[4];
+                match op {
+                    0 => st.pending.push_back(Self::reply_normal(0xFA, &[0, 0])),
+                    1 => st.pending.push_back(Self::reply_normal(0xFA, &[1, 0])),
+                    7 => {
+                        // FACTORY_MOTORS is fire-and-forget (no reply).
+                    }
+                    _ => {}
+                }
             }
             0xA0 => {
                 let key = frame[4];

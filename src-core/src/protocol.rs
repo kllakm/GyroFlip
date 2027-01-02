@@ -258,6 +258,7 @@ pub enum Command {
     WriteMacrosStart = 0xAD,
     WriteMacrosPack = 0xAE,
     InputReport = 0xEF,
+    Factory = 0xFA,
 }
 
 impl Command {
@@ -297,6 +298,7 @@ impl Command {
             0xAD => Self::WriteMacrosStart,
             0xAE => Self::WriteMacrosPack,
             0xEF => Self::InputReport,
+            0xFA => Self::Factory,
             _ => return None,
         })
     }

@@ -201,7 +201,7 @@ impl DeviceBackup {
         Self {
             format: 1,
             created: unix_timestamp_string(),
-            app: "OpenStation 0.1.0".to_string(),
+            app: "OpenStation 0.1.5".to_string(),
             model: info.model_name(),
             device_type: info.device_type,
             firmware: info.firmware.clone(),
@@ -221,7 +221,10 @@ impl DeviceBackup {
                             .map(|b| base64_encode(&b));
                         BackupProfile {
                             index: s.index,
-                            name: format!("Profile {}", s.index + 1),
+                            name: doc
+                                .profile_name()
+                                .filter(|n| !n.trim().is_empty())
+                                .unwrap_or_else(|| format!("Profile {}", s.index + 1)),
                             mapping,
                             lighting,
                             macros: None,
@@ -276,6 +279,92 @@ impl DeviceBackup {
         let text = fs::read_to_string(path)?;
         Self::decode_json(&text)
     }
+
+    pub fn profiles_equal(&self, other: &DeviceBackup) -> bool {
+        if self.profiles.len() != other.profiles.len() {
+            return false;
+        }
+        self.profiles.iter().zip(other.profiles.iter()).all(|(a, b)| {
+            a.index == b.index
+                && a.mapping == b.mapping
+                && a.lighting == b.lighting
+                && a.macros == b.macros
+        })
+    }
+
+    pub fn is_auto_filename(name: &str) -> bool {
+        name.starts_with("auto-") && name.ends_with(".json")
+    }
+
+    pub fn list_auto_backups_in(dir: &Path) -> Vec<(PathBuf, DeviceBackup)> {
+        if !dir.exists() {
+            return Vec::new();
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !Self::is_auto_filename(name) {
+                continue;
+            }
+            if let Ok(b) = Self::load_from(&path) {
+                out.push((path, b));
+            }
+        }
+        out.sort_by(|(pa, ba), (pb, bb)| {
+            let ca = ba.created.parse::<u64>().unwrap_or(0);
+            let cb = bb.created.parse::<u64>().unwrap_or(0);
+            cb.cmp(&ca).then_with(|| pb.cmp(pa))
+        });
+        out
+    }
+
+    pub fn latest_auto_backup() -> Option<(PathBuf, DeviceBackup)> {
+        Self::list_auto_backups_in(&Self::default_directory())
+            .into_iter()
+            .next()
+    }
+
+    pub fn prune_auto_backups_in(dir: &Path, max_keep: usize) -> usize {
+        let items = Self::list_auto_backups_in(dir);
+        let mut removed = 0usize;
+        for (path, _) in items.into_iter().skip(max_keep) {
+            if fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    pub fn prune_auto_backups(max_keep: usize) -> usize {
+        Self::prune_auto_backups_in(&Self::default_directory(), max_keep)
+    }
+
+    pub fn cleanup_duplicate_auto_backups_in(dir: &Path, max_keep: usize) -> usize {
+        let items = Self::list_auto_backups_in(dir);
+        let mut kept: Vec<DeviceBackup> = Vec::new();
+        let mut removed = 0usize;
+        for (path, backup) in items {
+            let is_dup = kept.iter().any(|k| k.profiles_equal(&backup));
+            if is_dup || kept.len() >= max_keep {
+                if fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            } else {
+                kept.push(backup);
+            }
+        }
+        removed
+    }
+
+    pub fn cleanup_duplicate_auto_backups(max_keep: usize) -> usize {
+        Self::cleanup_duplicate_auto_backups_in(&Self::default_directory(), max_keep)
+    }
 }
 
 /// One profile saved to the library (`.ovprofile` JSON format compatible with OpenVader).
@@ -300,7 +389,10 @@ impl ProfileFile {
                 format: 2,
                 kind: "openvader-profile".to_string(),
                 id,
-                name: format!("Profile {}", snap.index + 1),
+                name: doc
+                    .profile_name()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| format!("Profile {}", snap.index + 1)),
                 saved: unix_timestamp_string(),
                 device_type,
                 mapping: doc
@@ -346,5 +438,55 @@ impl ProfileFile {
             ));
         }
         Ok(file)
+    }
+
+    pub fn is_xmul(&self) -> bool {
+        base64_decode(&self.mapping)
+            .map(|raw| raw.len() >= 8 && &raw[4..8] == b"XMUL")
+            .unwrap_or(false)
+    }
+
+    pub fn payload_equal(&self, other: &ProfileFile) -> bool {
+        self.mapping == other.mapping
+            && self.lighting == other.lighting
+            && self.macros == other.macros
+    }
+}
+
+/// Self-contained bundle of all local library profiles for PC-to-PC migration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileLibraryBundle {
+    pub format: u32,
+    pub kind: String,
+    pub exported: String,
+    pub app: String,
+    pub profiles: Vec<ProfileFile>,
+}
+
+impl ProfileLibraryBundle {
+    pub fn new(profiles: Vec<ProfileFile>) -> Self {
+        Self {
+            format: 1,
+            kind: "openstation-profile-library".to_string(),
+            exported: unix_timestamp_string(),
+            app: "OpenStation 0.1.5".to_string(),
+            profiles,
+        }
+    }
+
+    pub fn encode_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(self).map_err(|e| VaderError::Io(e.to_string()))
+    }
+
+    pub fn decode_json(s: &str) -> Result<Self> {
+        let b: Self = serde_json::from_str(s).map_err(|e| {
+            VaderError::InvalidArgument(format!("Invalid library bundle JSON: {e}"))
+        })?;
+        if b.kind != "openstation-profile-library" {
+            return Err(VaderError::InvalidArgument(
+                "Not an OpenStation profile library bundle.".to_string(),
+            ));
+        }
+        Ok(b)
     }
 }

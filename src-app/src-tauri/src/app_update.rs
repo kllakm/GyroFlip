@@ -58,34 +58,10 @@ pub fn check_latest_release() -> Result<AppUpdateDto, String> {
         .unwrap_or("")
         .to_string();
 
-    let mut download_url: Option<String> = None;
-    if let Some(assets) = parsed.get("assets").and_then(|v| v.as_array()) {
-        // Prefer OpenStation-Setup.exe if available, otherwise fall back to any .exe asset.
-        for a in assets {
-            let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let url = a
-                .get("browser_download_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if name.eq_ignore_ascii_case("OpenStation-Setup.exe") && is_allowed_external_url(url) {
-                download_url = Some(url.to_string());
-                break;
-            }
-        }
-        if download_url.is_none() {
-            for a in assets {
-                let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let url = a
-                    .get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if name.to_ascii_lowercase().ends_with(".exe") && is_allowed_external_url(url) {
-                    download_url = Some(url.to_string());
-                    break;
-                }
-            }
-        }
-    }
+    let download_url = parsed
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|assets| select_download_url(assets));
 
     Ok(AppUpdateDto {
         update_available: is_newer_version(&latest, &current),
@@ -95,6 +71,33 @@ pub fn check_latest_release() -> Result<AppUpdateDto, String> {
         download_url,
         release_notes,
     })
+}
+
+fn select_download_url(assets: &[serde_json::Value]) -> Option<String> {
+    // Prefer any Setup .exe (including versioned names like OpenStation-Setup-v0.1.5.exe),
+    // otherwise fall back to any .exe asset.
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".exe") && lower.contains("setup") && is_allowed_external_url(url) {
+            return Some(url.to_string());
+        }
+    }
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if name.to_ascii_lowercase().ends_with(".exe") && is_allowed_external_url(url) {
+            return Some(url.to_string());
+        }
+    }
+    None
 }
 
 #[cfg(windows)]
@@ -267,5 +270,31 @@ mod tests {
             "https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/tag/v0.1.0"
         ));
         assert!(!is_allowed_external_url("https://evil.example/OpenStation-Setup.exe"));
+    }
+
+    #[test]
+    fn select_download_url_prefers_versioned_setup_exe() {
+        let standalone = serde_json::json!({
+            "name": "OpenStation-v0.1.5.exe",
+            "browser_download_url": "https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/download/v0.1.5/OpenStation-v0.1.5.exe"
+        });
+        let setup = serde_json::json!({
+            "name": "OpenStation-Setup-v0.1.5.exe",
+            "browser_download_url": "https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/download/v0.1.5/OpenStation-Setup-v0.1.5.exe"
+        });
+
+        let expected = Some(
+            "https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/download/v0.1.5/OpenStation-Setup-v0.1.5.exe"
+                .to_string(),
+        );
+        assert_eq!(select_download_url(&[standalone.clone(), setup.clone()]), expected);
+        assert_eq!(select_download_url(&[setup, standalone.clone()]), expected);
+        assert_eq!(
+            select_download_url(&[standalone]),
+            Some(
+                "https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases/download/v0.1.5/OpenStation-v0.1.5.exe"
+                    .to_string()
+            )
+        );
     }
 }

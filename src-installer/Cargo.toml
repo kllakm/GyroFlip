@@ -1,6 +1,6 @@
 [package]
 name = "openstation-setup"
-version = "0.1.0"
+version = "0.1.5"
 description = "OpenStation for Vader 5 Pro — Dark-Mode Installer & Uninstaller"
 authors = ["OpenStation"]
 edition = "2021"

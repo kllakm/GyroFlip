@@ -5,11 +5,14 @@ export type ControllerKey =
   | 'c' | 'z' | 'm1' | 'm2' | 'm3' | 'm4'
   | 'lm' | 'rm' | 'fn' | 'turbo' | 'home';
 
+export type ShiftMode = 'hold' | 'toggle';
+
 export type ButtonAction =
   | { kind: 'standard' }
   | { kind: 'remap'; value: ControllerKey }
   | { kind: 'macro' }
   | { kind: 'keyboardMouse' }
+  | { kind: 'shiftLayer'; value: { layer: number; mode: ShiftMode } }
   | { kind: 'unknown'; value: number };
 
 export type TurboMode = 'whileHeld' | 'toggle';
@@ -216,6 +219,7 @@ export interface ProfileDto {
   dataVersion: number;
   isFactoryDefault: boolean;
   bindings: Record<ControllerKey, ButtonBinding>;
+  shiftLayers?: Record<ControllerKey, ButtonBinding>[];
   leftStick: StickSettings;
   rightStick: StickSettings;
   leftTrigger: TriggerTravel;
@@ -317,6 +321,7 @@ export interface XInputStateDto {
 export interface LiveInputDto {
   active: boolean;
   hz: number;
+  xinputHz: number;
   state: InputState;
   mappedOutput: XInputStateDto | null;
 }
@@ -334,6 +339,19 @@ export interface LibraryEntryDto {
   name: string;
   saved: string;
   deviceType: number;
+  isXmul: boolean;
+}
+
+export interface SwapLibraryResultDto {
+  device: DeviceStateDto;
+  library: LibraryEntryDto[];
+  archivedDisplaced: string | null;
+}
+
+export interface ImportBundleResultDto {
+  imported: number;
+  skipped: number;
+  library: LibraryEntryDto[];
 }
 
 export interface FirmwareComponentDto {

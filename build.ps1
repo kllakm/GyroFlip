@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Builds OpenStation for Vader 5 Pro (React UI + Tauri v2 App + Dark-Mode Rust Installer)
-    and outputs dist\OpenStation.exe and dist\OpenStation-Setup.exe.
+    and outputs dist\OpenStation-v<version>.exe and dist\OpenStation-Setup-v<version>.exe.
 #>
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +13,13 @@ $InstallerUiDir = Join-Path $InstallerDir "ui"
 $PayloadDir = Join-Path $InstallerDir "payload"
 $DistDir = Join-Path $Root "dist"
 $DelayLibDir = Join-Path $Root "delaylib"
+
+$CargoToml = Get-Content (Join-Path $TauriDir "Cargo.toml") -Raw
+if ($CargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+    $Version = $Matches[1]
+} else {
+    throw "Could not determine version from $TauriDir\Cargo.toml"
+}
 
 # Refresh PATH from registry so Rust and WinLibs MinGW are visible
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -81,10 +88,19 @@ if (-not (Test-Path $SetupExe)) {
 Pop-Location
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-Copy-Item $AppExe (Join-Path $DistDir "OpenStation.exe") -Force
-Copy-Item $SetupExe (Join-Path $DistDir "OpenStation-Setup.exe") -Force
+# Remove stale unversioned binaries from dist so only versioned release artifacts remain
+foreach ($Stale in @("OpenStation.exe", "OpenStation-Setup.exe")) {
+    $StalePath = Join-Path $DistDir $Stale
+    if (Test-Path $StalePath) {
+        Remove-Item $StalePath -Force
+    }
+}
+$DistAppExe = Join-Path $DistDir "OpenStation-v$Version.exe"
+$DistSetupExe = Join-Path $DistDir "OpenStation-Setup-v$Version.exe"
+Copy-Item $AppExe $DistAppExe -Force
+Copy-Item $SetupExe $DistSetupExe -Force
 
 Write-Host ""
-Write-Host "Build complete!" -ForegroundColor Green
-Write-Host "  Installer : $DistDir\OpenStation-Setup.exe" -ForegroundColor White
-Write-Host "  Standalone: $DistDir\OpenStation.exe" -ForegroundColor White
+Write-Host "Build complete! (v$Version)" -ForegroundColor Green
+Write-Host "  Installer : $DistSetupExe" -ForegroundColor White
+Write-Host "  Standalone: $DistAppExe" -ForegroundColor White

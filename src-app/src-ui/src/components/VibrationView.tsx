@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Vibrate } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -28,6 +28,7 @@ export const VibrationView: React.FC<Props> = ({
   const tv = profile.triggerVibration;
   const isGpa6 = capabilities.dialect === 'gpa6';
   const pulseTimersRef = useRef<number[]>([]);
+  const [testingMotor, setTestingMotor] = useState<string | null>(null);
 
   const clearPulseTimers = () => {
     for (const id of pulseTimersRef.current) {
@@ -42,26 +43,16 @@ export const VibrationView: React.FC<Props> = ({
     };
   }, []);
 
-  const pulse = (gl: number, gr: number, tl: number, tr: number) => {
+  const pulse = async (id: string, gl: number, gr: number, tl: number, tr: number) => {
+    if (testingMotor) return;
     clearPulseTimers();
-    if (isGpa6) {
-      // Refresh every 80 ms to beat stock 7.2.x HOLD_TICKS (~100 ms) timeout.
-      for (const delay of [0, 80, 160, 240]) {
-        const id = window.setTimeout(() => {
-          api.rumbleTest(gl, gr, tl, tr).catch(() => {});
-        }, delay);
-        pulseTimersRef.current.push(id);
-      }
-      const stopId = window.setTimeout(() => {
-        api.rumbleTest(0, 0, 0, 0).catch(() => {});
-      }, 340);
-      pulseTimersRef.current.push(stopId);
-    } else {
-      api.rumbleTest(gl, gr, tl, tr).catch(() => {});
-      const stopId = window.setTimeout(() => {
-        api.rumbleTest(0, 0, 0, 0).catch(() => {});
-      }, 350);
-      pulseTimersRef.current.push(stopId);
+    setTestingMotor(id);
+    try {
+      await api.testMotors(gl, gr, tl, tr, 350);
+    } catch {
+      // handled gracefully
+    } finally {
+      setTestingMotor(null);
     }
   };
 
@@ -251,33 +242,52 @@ export const VibrationView: React.FC<Props> = ({
         </div>
         {isGpa6 && (
           <p className="text-xs text-zinc-400">
-            On official 7.2.x firmware, triggers follow grip rumble when set to <strong className="text-zinc-200">Follow Rumble (Wave)</strong> and lightly pulled.
+            Each button tests its motor independently. Enable <strong className="text-zinc-200">Follow Rumble (Wave)</strong> above so triggers follow in-game grip rumble automatically.
           </p>
         )}
         <div className="grid grid-cols-5 gap-2">
-          <button onClick={() => pulse(200, 0, 0, 0)} className="os-btn-ghost rounded-xl py-2.5 text-xs font-medium">
-            Left Grip
-          </button>
-          <button onClick={() => pulse(0, 200, 0, 0)} className="os-btn-ghost rounded-xl py-2.5 text-xs font-medium">
-            Right Grip
+          <button
+            disabled={testingMotor !== null}
+            onClick={() => pulse('lg', 200, 0, 0, 0)}
+            className={`os-btn-ghost rounded-xl py-2.5 text-xs font-medium disabled:opacity-55 ${
+              testingMotor === 'lg' ? '!border-[#1E90FF] !text-[#7FC4FF]' : ''
+            }`}
+          >
+            {testingMotor === 'lg' ? 'Testing…' : 'Left Grip'}
           </button>
           <button
-            onClick={() => (isGpa6 ? pulse(200, 0, 200, 0) : pulse(0, 0, 200, 0))}
-            className="os-btn-ghost rounded-xl py-2.5 text-xs font-medium"
+            disabled={testingMotor !== null}
+            onClick={() => pulse('rg', 0, 200, 0, 0)}
+            className={`os-btn-ghost rounded-xl py-2.5 text-xs font-medium disabled:opacity-55 ${
+              testingMotor === 'rg' ? '!border-[#1E90FF] !text-[#7FC4FF]' : ''
+            }`}
           >
-            Left Trigger
+            {testingMotor === 'rg' ? 'Testing…' : 'Right Grip'}
           </button>
           <button
-            onClick={() => (isGpa6 ? pulse(0, 200, 0, 200) : pulse(0, 0, 0, 200))}
-            className="os-btn-ghost rounded-xl py-2.5 text-xs font-medium"
+            disabled={testingMotor !== null}
+            onClick={() => pulse('lt', 0, 0, 220, 0)}
+            className={`os-btn-ghost rounded-xl py-2.5 text-xs font-medium disabled:opacity-55 ${
+              testingMotor === 'lt' ? '!border-[#1E90FF] !text-[#7FC4FF]' : ''
+            }`}
           >
-            Right Trigger
+            {testingMotor === 'lt' ? 'Testing…' : 'Left Trigger'}
           </button>
           <button
-            onClick={() => pulse(180, 180, 180, 180)}
-            className="os-btn-primary rounded-xl py-2.5 text-xs font-semibold"
+            disabled={testingMotor !== null}
+            onClick={() => pulse('rt', 0, 0, 0, 220)}
+            className={`os-btn-ghost rounded-xl py-2.5 text-xs font-medium disabled:opacity-55 ${
+              testingMotor === 'rt' ? '!border-[#1E90FF] !text-[#7FC4FF]' : ''
+            }`}
           >
-            All Motors
+            {testingMotor === 'rt' ? 'Testing…' : 'Right Trigger'}
+          </button>
+          <button
+            disabled={testingMotor !== null}
+            onClick={() => pulse('all', 180, 180, 220, 220)}
+            className="os-btn-primary rounded-xl py-2.5 text-xs font-semibold disabled:opacity-55"
+          >
+            {testingMotor === 'all' ? 'Testing…' : 'All Motors'}
           </button>
         </div>
       </div>

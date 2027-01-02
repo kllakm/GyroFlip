@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Activity,
   AlertTriangle,
   Battery,
+  BookmarkPlus,
   Compass,
   Copy,
   Download,
+  FolderOpen,
   Gamepad2,
   Lightbulb,
   Loader2,
@@ -31,6 +34,7 @@ import { GyroView } from './components/GyroView';
 import { LightingView } from './components/LightingView';
 import { LiveTestView } from './components/LiveTestView';
 import { MacrosView } from './components/MacrosView';
+import { ProfileManagerModal } from './components/ProfileManagerModal';
 import { SticksView } from './components/SticksView';
 import { TriggersView } from './components/TriggersView';
 import { VibrationView } from './components/VibrationView';
@@ -74,6 +78,7 @@ export default function App() {
   const [live, setLive] = useState<LiveInputDto | null>(null);
   const [preferredMacroTrigger, setPreferredMacroTrigger] = useState<ControllerKey | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [windowVisible, setWindowVisible] = useState(() =>
     typeof document !== 'undefined' ? !document.hidden : true
   );
@@ -82,6 +87,8 @@ export default function App() {
   const [appUpdate, setAppUpdate] = useState<AppUpdateDto | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const maxBusyRef = useRef(false);
 
   const notify = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind });
@@ -186,6 +193,22 @@ export default function App() {
       api.setGpa6RawStream(false).catch(() => {});
     }
   }, [device?.connected, tab, windowVisible]);
+
+  const handleToggleTriggerHaptic = useCallback(
+    async (side: 'left' | 'right', enabled: boolean) => {
+      try {
+        const st = await api.setTriggerHapticMode(side, enabled);
+        syncDraftFromState(st);
+        notify(
+          `${side === 'left' ? 'Left Trigger (LT)' : 'Right Trigger (RT)'} Follow Rumble ${enabled ? 'enabled' : 'disabled'}`,
+          'ok'
+        );
+      } catch (e) {
+        notify(String(e), 'err');
+      }
+    },
+    [notify, syncDraftFromState]
+  );
 
   const handleToggleRawStream = useCallback(
     async (enabled: boolean) => {
@@ -337,45 +360,101 @@ export default function App() {
 
   const appWindow = getCurrentWindow();
 
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    appWindow
+      .isMaximized()
+      .then((m) => {
+        if (!disposed) setIsMaximized(m);
+      })
+      .catch(() => {});
+    appWindow
+      .onResized(() => {
+        appWindow
+          .isMaximized()
+          .then((m) => {
+            if (!disposed) setIsMaximized(m);
+          })
+          .catch(() => {});
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [appWindow]);
+
+  const handleToggleMaximize = useCallback(async () => {
+    if (maxBusyRef.current) return;
+    maxBusyRef.current = true;
+    try {
+      const next = await invoke<boolean>('toggle_maximize_window');
+      setIsMaximized(next);
+    } catch {
+      appWindow.toggleMaximize().catch(() => {});
+    } finally {
+      window.setTimeout(() => {
+        maxBusyRef.current = false;
+      }, 120);
+    }
+  }, [appWindow]);
+
   return (
     <div className="os-bg flex h-screen w-screen flex-col overflow-hidden text-[#EAECEF]">
-      {/* Frameless Titlebar */}
-      <div
-        data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center justify-between border-b border-white/6 bg-black/25 px-4"
-      >
-        <div className="flex items-center gap-2" data-tauri-drag-region>
+      {/* Frameless Titlebar (drag region kept strictly off window control buttons) */}
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/6 bg-black/25 px-4 select-none">
+        <div className="flex items-center gap-2 shrink-0" data-tauri-drag-region>
           <img
             src={appLogo}
             alt="OpenStation"
             draggable={false}
-            className="h-5 w-5 rounded-[4px] shadow-[0_0_8px_rgba(30,144,255,0.4)]"
+            className="pointer-events-none h-5 w-5 rounded-[4px] shadow-[0_0_8px_rgba(30,144,255,0.4)]"
           />
-          <span className="text-xs font-bold tracking-wider text-white">OPENSTATION</span>
-          <span className="text-[11px] text-zinc-400">v0.1.0 · Vader 5 Pro</span>
+          <span className="pointer-events-none text-xs font-bold tracking-wider text-white">
+            OPENSTATION
+          </span>
+          <span className="pointer-events-none text-[11px] text-zinc-400">
+            v0.1.5 · Vader 5 Pro
+          </span>
           {device?.connected && device.info && (
             <>
-              <span className="text-zinc-600">·</span>
-              <span className="flex items-center gap-1 text-[11px] text-zinc-300">
+              <span className="pointer-events-none text-zinc-600">·</span>
+              <span className="pointer-events-none flex items-center gap-1 text-[11px] text-zinc-300">
                 <Battery className="h-3.5 w-3.5 text-emerald-400" />
                 {device.info.gpa6
                   ? Math.min(100, device.info.battery_level * 10)
                   : Math.min(100, device.info.battery_level * 20)}
                 %
               </span>
-              <span className="text-zinc-600">·</span>
-              <span className="text-[11px] text-zinc-400">FW {device.info.firmware ?? '—'}</span>
+              <span className="pointer-events-none text-zinc-600">·</span>
+              <span className="pointer-events-none text-[11px] text-zinc-400">
+                FW {device.info.firmware ?? '—'}
+              </span>
             </>
           )}
           {device?.hostEngineActive && (
             <>
-              <span className="text-zinc-600">·</span>
-              <span className="text-[11px] font-medium text-[#7FC4FF]">PC Input Active</span>
+              <span className="pointer-events-none text-zinc-600">·</span>
+              <span className="pointer-events-none text-[11px] font-medium text-[#7FC4FF]">
+                PC Input Active
+              </span>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        {/* Dedicated middle drag spacer */}
+        <div
+          className="h-full flex-1 min-w-6"
+          data-tauri-drag-region
+          onDoubleClick={handleToggleMaximize}
+        />
+
+        <div className="flex items-center gap-1 shrink-0">
           {dirty && draft && (
             <div className="mr-3 flex items-center gap-1.5">
               <span className="text-[11px] text-amber-300">Unsaved changes</span>
@@ -392,22 +471,32 @@ export default function App() {
             </div>
           )}
           <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={() => appWindow.minimize()}
-            className="rounded p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            className="flex h-7 w-9 items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
             title="Minimize"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
           <button
-            onClick={() => appWindow.toggleMaximize()}
-            className="rounded p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-            title="Maximize"
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={handleToggleMaximize}
+            className="flex h-7 w-9 items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
+            title={isMaximized ? 'Restore' : 'Maximize'}
           >
-            <Square className="h-3 w-3" />
+            {isMaximized ? (
+              <Copy className="h-3 w-3 -scale-x-100" />
+            ) : (
+              <Square className="h-3 w-3" />
+            )}
           </button>
           <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={() => appWindow.close()}
-            className="rounded p-1.5 text-zinc-400 hover:bg-rose-500/80 hover:text-white"
+            className="flex h-7 w-9 items-center justify-center rounded-md text-zinc-400 hover:bg-rose-500/80 hover:text-white"
             title="Minimize to tray"
           >
             <X className="h-3.5 w-3.5" />
@@ -529,6 +618,27 @@ export default function App() {
                 }
               />
               <button
+                onClick={async () => {
+                  try {
+                    const entry = await api.saveDraftToLibrary(draft, draft.name);
+                    notify(`Saved "${entry.name}" to Local Library`, 'ok');
+                  } catch (e) {
+                    notify(String(e), 'err');
+                  }
+                }}
+                className="os-btn-ghost flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+                title="Save current profile to your local PC library"
+              >
+                <BookmarkPlus className="h-3 w-3" /> Save Local
+              </button>
+              <button
+                onClick={() => setLibraryOpen(true)}
+                className="os-btn-ghost flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+                title="Open Local Profile Library & drag-and-drop slot manager"
+              >
+                <FolderOpen className="h-3 w-3" /> Library
+              </button>
+              <button
                 onClick={() => {
                   const target = (device.activeProfile + 1) % 4;
                   setConfirmDialog({
@@ -590,6 +700,7 @@ export default function App() {
               {tab === 'buttons' && (
                 <ButtonsView
                   profile={draft}
+                  capabilities={device.capabilities}
                   onChange={handleDraftChange}
                   onJumpToMacros={(trigger) => {
                     setPreferredMacroTrigger(trigger);
@@ -609,6 +720,9 @@ export default function App() {
                 <TriggersView
                   profile={draft}
                   liveInput={effectiveLiveInput}
+                  capabilities={device.capabilities}
+                  triggerHaptics={device.triggerHaptics}
+                  onToggleTriggerHaptic={handleToggleTriggerHaptic}
                   onChange={handleDraftChange}
                 />
               )}
@@ -626,18 +740,7 @@ export default function App() {
                   profile={draft}
                   capabilities={device.capabilities}
                   triggerHaptics={device.triggerHaptics}
-                  onToggleTriggerHaptic={async (side, enabled) => {
-                    try {
-                      const st = await api.setTriggerHapticMode(side, enabled);
-                      syncDraftFromState(st);
-                      notify(
-                        `${side === 'left' ? 'Left Trigger (LT)' : 'Right Trigger (RT)'} Follow Rumble ${enabled ? 'enabled' : 'disabled'}`,
-                        'ok'
-                      );
-                    } catch (e) {
-                      notify(String(e), 'err');
-                    }
-                  }}
+                  onToggleTriggerHaptic={handleToggleTriggerHaptic}
                   onChange={handleDraftChange}
                 />
               )}
@@ -658,6 +761,7 @@ export default function App() {
                   mappedOutput={live?.mappedOutput ?? null}
                   streamActive={live?.active ?? false}
                   hz={live?.hz ?? 0}
+                  xinputHz={live?.xinputHz ?? 0}
                   dialect={device.capabilities.dialect}
                   rawStreamOptIn={rawStreamOptIn}
                   onToggleRawStream={handleToggleRawStream}
@@ -674,6 +778,17 @@ export default function App() {
             </main>
           </div>
         </div>
+      )}
+
+      {/* Local Profile Library & Drag-and-Drop Slot Manager */}
+      {libraryOpen && device?.connected && draft && (
+        <ProfileManagerModal
+          device={device}
+          draft={draft}
+          onClose={() => setLibraryOpen(false)}
+          onStateUpdate={syncDraftFromState}
+          notify={notify}
+        />
       )}
 
       {/* In-App Confirmation Modal (replaces native tauri.localhost confirms) */}

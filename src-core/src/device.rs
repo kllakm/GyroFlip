@@ -44,6 +44,7 @@ pub struct VaderDevice {
     pub dialect: ProtocolDialect,
     pub protocol_versions: Option<Gpa6ProtocolVersions>,
     last_gpa6_request: Mutex<Option<(u8, Vec<u8>)>>,
+    cached_hapt: Mutex<Option<[u8; 32]>>,
 }
 
 impl VaderDevice {
@@ -57,6 +58,7 @@ impl VaderDevice {
             dialect: ProtocolDialect::Legacy,
             protocol_versions: None,
             last_gpa6_request: Mutex::new(None),
+            cached_hapt: Mutex::new(None),
         }
     }
 
@@ -909,6 +911,11 @@ impl VaderDevice {
             return Ok(TriggerHapticModes::default());
         }
         let (_, _, raw) = self.read_ram_gpa6(GPA6_RAM_HAPTICS, None)?;
+        if raw.len() >= 32 && raw[0] == 2 {
+            let mut snap = [0u8; 32];
+            snap.copy_from_slice(&raw[0..32]);
+            *self.cached_hapt.lock() = Some(snap);
+        }
         TriggerHapticModes::from_hapt_ram(&raw)
             .ok_or_else(|| VaderError::InvalidArgument("Invalid GPA6 HAPT RAM block".into()))
     }
@@ -929,7 +936,8 @@ impl VaderDevice {
             Side::Right => 1u8,
         };
         let payload: &[u8] = if wave_enabled {
-            &[0, channel, 2, 0, 64, 1]
+            // threshold=0 lets Follow Rumble (Wave) vibrate triggers even when not pulled.
+            &[0, channel, 2, 0, 64, 0]
         } else {
             &[0, channel, 0]
         };
@@ -941,6 +949,176 @@ impl VaderDevice {
             false,
         )?;
         self.read_trigger_haptics()
+    }
+
+    /// Fast fire-and-forget `0x53` write so motor tests never block on 600 ms reply waits.
+    fn post_haptic_mode_gpa6(&self, payload: &[u8]) {
+        let _ = self.post(Command::HapticMode, payload);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+
+    fn restore_trigger_haptic_gpa6(&self, channel: u8, slice_11: &[u8]) {
+        if slice_11.len() < 11 {
+            self.post_haptic_mode_gpa6(&[0, channel, 0]);
+            return;
+        }
+        match slice_11[0] {
+            0 => self.post_haptic_mode_gpa6(&[0, channel, 0]),
+            1 => {
+                let mut payload = [0u8; 13];
+                payload[0] = 0;
+                payload[1] = channel;
+                payload[2] = 1;
+                payload[3..13].copy_from_slice(&slice_11[1..11]);
+                self.post_haptic_mode_gpa6(&payload);
+            }
+            2 => self.post_haptic_mode_gpa6(&[
+                0,
+                channel,
+                2,
+                slice_11[1],
+                slice_11[2],
+                slice_11[3],
+            ]),
+            _ => self.post_haptic_mode_gpa6(&[0, channel, 0]),
+        }
+    }
+
+    fn restore_grip_haptic_gpa6(&self, channel: u8, mode: u8) {
+        if mode == 0 {
+            self.post_haptic_mode_gpa6(&[0, channel, 0]);
+        } else {
+            // Pass level=0 so haptics_reload's notify_play(0, 0, 50) is silent while restoring GRIP_WAVE.
+            self.post_haptic_mode_gpa6(&[0, channel, 1, 0]);
+        }
+    }
+
+    /// Pulses grip and/or trigger motors independently for `duration_ms`.
+    /// On GPA6 (7.2.x), `Command::Rumble` (0x12) ignores trigger bytes and only follows grip levels
+    /// on channels enabled via `0x53` (`HapticMode`). Uses cached `HAPT` + fast fire-and-forget
+    /// `0x53` routing (never entering factory mode `0xFA`) for instant, isolated testing.
+    pub fn test_motors(
+        &self,
+        grip_left: u8,
+        grip_right: u8,
+        trigger_left: u8,
+        trigger_right: u8,
+        duration_ms: u32,
+    ) -> Result<()> {
+        let dur = duration_ms.clamp(80, 1200);
+        if self.dialect != ProtocolDialect::Gpa6 {
+            self.rumble(grip_left, grip_right, trigger_left, trigger_right)?;
+            std::thread::sleep(Duration::from_millis(dur as u64));
+            let _ = self.rumble(0, 0, 0, 0);
+            return Ok(());
+        }
+
+        let saved_hapt = {
+            let cached = *self.cached_hapt.lock();
+            if cached.is_some() {
+                cached
+            } else {
+                let fetched = self
+                    .read_ram_gpa6(GPA6_RAM_HAPTICS, None)
+                    .ok()
+                    .map(|(_, _, r)| r)
+                    .filter(|r| r.len() >= 32 && r[0] == 2)
+                    .map(|r| {
+                        let mut snap = [0u8; 32];
+                        snap.copy_from_slice(&r[0..32]);
+                        snap
+                    });
+                if fetched.is_some() {
+                    *self.cached_hapt.lock() = fetched;
+                }
+                fetched
+            }
+        };
+
+        let mut orig_lt = [0u8; 11];
+        let mut orig_rt = [0u8; 11];
+        let mut orig_lg_mode = 1u8;
+        let mut orig_rg_mode = 1u8;
+        if let Some(ref raw) = saved_hapt {
+            orig_lt.copy_from_slice(&raw[1..12]);
+            orig_rt.copy_from_slice(&raw[12..23]);
+            orig_lg_mode = raw[23];
+            orig_rg_mode = raw[25];
+        }
+
+        let want_lg = grip_left > 0;
+        let want_rg = grip_right > 0;
+        let want_lt = trigger_left > 0;
+        let want_rt = trigger_right > 0;
+
+        let need_hapt_override = want_lt
+            || want_rt
+            || orig_lt[0] != 0
+            || orig_rt[0] != 0
+            || (want_lg && orig_lg_mode == 0)
+            || (want_rg && orig_rg_mode == 0);
+
+        if need_hapt_override {
+            // Configure grips (0x10 = left, 0x11 = right, 0x12 = both)
+            if !want_lg && !want_rg {
+                self.post_haptic_mode_gpa6(&[0, 0x12, 0]);
+            } else if want_lg && want_rg {
+                self.post_haptic_mode_gpa6(&[0, 0x12, 1, 0]);
+            } else {
+                if want_lg {
+                    self.post_haptic_mode_gpa6(&[0, 0x10, 1, 0]);
+                } else {
+                    self.post_haptic_mode_gpa6(&[0, 0x10, 0]);
+                }
+                if want_rg {
+                    self.post_haptic_mode_gpa6(&[0, 0x11, 1, 0]);
+                } else {
+                    self.post_haptic_mode_gpa6(&[0, 0x11, 0]);
+                }
+            }
+
+            // Configure triggers (0 = left, 1 = right; threshold=0 vibrates even unpressed)
+            if want_lt {
+                self.post_haptic_mode_gpa6(&[0, 0, 2, 0, 64, 0]);
+            } else {
+                self.post_haptic_mode_gpa6(&[0, 0, 0]);
+            }
+            if want_rt {
+                self.post_haptic_mode_gpa6(&[0, 1, 2, 0, 64, 0]);
+            } else {
+                self.post_haptic_mode_gpa6(&[0, 1, 0]);
+            }
+
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        let drive_l = grip_left.max(trigger_left);
+        let drive_r = grip_right.max(trigger_right);
+
+        let start = Instant::now();
+        let target = Duration::from_millis(dur as u64);
+        let mut loop_res: Result<()> = Ok(());
+        while start.elapsed() < target {
+            if let Err(e) = self.rumble(drive_l, drive_r, 0, 0) {
+                loop_res = Err(e);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(70));
+        }
+
+        let _ = self.rumble(0, 0, 0, 0);
+
+        if need_hapt_override {
+            std::thread::sleep(Duration::from_millis(20));
+            self.restore_trigger_haptic_gpa6(0, &orig_lt);
+            self.restore_trigger_haptic_gpa6(1, &orig_rt);
+            self.restore_grip_haptic_gpa6(0x10, orig_lg_mode);
+            self.restore_grip_haptic_gpa6(0x11, orig_rg_mode);
+            std::thread::sleep(Duration::from_millis(15));
+            self.transport.drain();
+        }
+
+        loop_res
     }
 
     // ---- Profiles ----
@@ -974,6 +1152,7 @@ impl VaderDevice {
                 )?;
                 thread::sleep(Duration::from_millis(80 + 80 * attempt));
                 if self.profile_versions()?.active == profile {
+                    *self.cached_hapt.lock() = None;
                     return Ok(());
                 }
             }

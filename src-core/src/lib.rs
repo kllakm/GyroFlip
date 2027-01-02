@@ -1250,4 +1250,251 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn backup_uses_xmul_profile_names_and_dedups_prunes_auto() {
+        use crate::backup::{DeviceBackup, ProfileSnapshot};
+        use crate::status::{BatteryState, DeviceInfo};
+        use crate::xmul::XmulDocument;
+        use std::fs;
+
+        let mut doc = XmulDocument::default_v10();
+        doc.set_profile_name("Siege Main");
+        let snap = ProfileSnapshot {
+            index: 0,
+            mapping: FactoryData::mapping(0),
+            lighting: FactoryData::lighting(),
+            macro_bytes: Vec::new(),
+            xmul: Some(doc),
+            lght_v2: None,
+        };
+        let info = DeviceInfo {
+            device_type: 130,
+            connect_byte: 0,
+            battery_level: 10,
+            battery_state: BatteryState::Full,
+            firmware: Some("7.2.2.8".to_string()),
+            receiver_firmware: None,
+            si_firmware: None,
+            trigger_firmware: None,
+            screen_firmware: None,
+            adc_firmware: None,
+            rf_firmware: None,
+            gpa6: true,
+            firmware_raw: 0x7228,
+            features: 0x27,
+            protocol_versions: None,
+            raw: Vec::new(),
+        };
+        let b1 = DeviceBackup::from_snapshots(&info, Some("UID1".into()), &[snap]);
+        assert_eq!(b1.profiles[0].name, "Siege Main");
+
+        let mut b2 = b1.clone();
+        b2.created = "200".to_string();
+        assert!(b1.profiles_equal(&b2));
+
+        let mut b3 = b1.clone();
+        b3.created = "300".to_string();
+        b3.profiles[0].mapping = "DIFFERENT".to_string();
+        assert!(!b1.profiles_equal(&b3));
+
+        let dir = std::env::temp_dir().join(format!(
+            "openstation_backup_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut a1 = b1.clone();
+        a1.created = "100".to_string();
+        a1.save_to(&dir.join("auto-100.json")).unwrap();
+        let mut a2 = b1.clone();
+        a2.created = "200".to_string();
+        a2.save_to(&dir.join("auto-200.json")).unwrap();
+        let mut a3 = b3.clone();
+        a3.created = "300".to_string();
+        a3.save_to(&dir.join("auto-300.json")).unwrap();
+        let mut m1 = b1.clone();
+        m1.created = "50".to_string();
+        m1.save_to(&dir.join("manual-50.json")).unwrap();
+        let mut pf = b1.clone();
+        pf.created = "40".to_string();
+        pf.save_to(&dir.join("pre-fw-backup-40.json")).unwrap();
+
+        let removed = DeviceBackup::cleanup_duplicate_auto_backups_in(&dir, 5);
+        assert_eq!(removed, 1);
+        assert!(dir.join("auto-200.json").exists());
+        assert!(dir.join("auto-300.json").exists());
+        assert!(!dir.join("auto-100.json").exists());
+        assert!(dir.join("manual-50.json").exists());
+        assert!(dir.join("pre-fw-backup-40.json").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gpa6_independent_trigger_motor_test_and_cleanup() {
+        use crate::transport::VirtualVaderGpa6;
+
+        let mock = Arc::new(VirtualVaderGpa6::new());
+        let mut dev = VaderDevice::new(mock, ConnectionKind::Cable);
+        let _ = dev.handshake().unwrap();
+
+        // Enable Left Trigger Follow Rumble (Wave) while Right Trigger remains Off.
+        let _ = dev.set_trigger_haptic_mode(Side::Left, true).unwrap();
+        let before = dev.read_trigger_haptics().unwrap();
+        assert_eq!(before.left_mode, 2);
+        assert_eq!(before.right_mode, 0);
+
+        // Right Trigger only test must restore LT=2, RT=0, and both grips=1.
+        dev.test_motors(0, 0, 0, 220, 90).unwrap();
+        let (_, _, hap_rt) = dev.read_ram_gpa6(crate::device::GPA6_RAM_HAPTICS, None).unwrap();
+        assert_eq!(hap_rt[1], 2);
+        assert_eq!(hap_rt[12], 0);
+        assert_eq!(hap_rt[23], 1);
+        assert_eq!(hap_rt[25], 1);
+
+        // Left Trigger only test restores exact saved HAPT state.
+        dev.test_motors(0, 0, 200, 0, 90).unwrap();
+        let (_, _, hap_lt) = dev.read_ram_gpa6(crate::device::GPA6_RAM_HAPTICS, None).unwrap();
+        assert_eq!(hap_lt[1], 2);
+        assert_eq!(hap_lt[12], 0);
+        assert_eq!(hap_lt[23], 1);
+        assert_eq!(hap_lt[25], 1);
+
+        // Left Grip only test restores exact saved HAPT state.
+        dev.test_motors(180, 0, 0, 0, 90).unwrap();
+        let (_, _, hap_lg) = dev.read_ram_gpa6(crate::device::GPA6_RAM_HAPTICS, None).unwrap();
+        assert_eq!(hap_lg[1], 2);
+        assert_eq!(hap_lg[12], 0);
+        assert_eq!(hap_lg[23], 1);
+        assert_eq!(hap_lg[25], 1);
+    }
+
+    #[test]
+    fn xmul_v10_shift_layers_hold_and_toggle_round_trip() {
+        use crate::profile::ShiftMode;
+        use crate::xmul::XmulDocument;
+
+        let mut doc = XmulDocument::default_v10();
+        doc.set_binding(
+            ControllerKey::M4,
+            &ButtonBinding {
+                action: ButtonAction::ShiftLayer {
+                    layer: 1,
+                    mode: ShiftMode::Hold,
+                },
+                turbo: None,
+            },
+        );
+        doc.set_binding(
+            ControllerKey::C,
+            &ButtonBinding {
+                action: ButtonAction::ShiftLayer {
+                    layer: 2,
+                    mode: ShiftMode::Toggle,
+                },
+                turbo: None,
+            },
+        );
+        doc.set_binding_on_layer(
+            1,
+            ControllerKey::A,
+            &ButtonBinding {
+                action: ButtonAction::Remap(ControllerKey::Y),
+                turbo: None,
+            },
+        );
+        doc.set_binding_on_layer(
+            1,
+            ControllerKey::B,
+            &ButtonBinding {
+                action: ButtonAction::Remap(ControllerKey::X),
+                turbo: Some(TurboConfig::new(10, TurboMode::WhileHeld)),
+            },
+        );
+        doc.set_binding_on_layer(
+            2,
+            ControllerKey::Up,
+            &ButtonBinding {
+                action: ButtonAction::Remap(ControllerKey::Rb),
+                turbo: None,
+            },
+        );
+
+        let wire = doc.encode_enveloped().unwrap();
+        let mut rt = XmulDocument::parse_enveloped(&wire).unwrap();
+        assert_eq!(rt.layers.len(), 3);
+        assert_eq!(
+            rt.binding(ControllerKey::M4).action,
+            ButtonAction::ShiftLayer {
+                layer: 1,
+                mode: ShiftMode::Hold
+            }
+        );
+        assert_eq!(
+            rt.binding(ControllerKey::C).action,
+            ButtonAction::ShiftLayer {
+                layer: 2,
+                mode: ShiftMode::Toggle
+            }
+        );
+        assert_eq!(
+            rt.binding_on_layer(1, ControllerKey::A).action,
+            ButtonAction::Remap(ControllerKey::Y)
+        );
+        let b1 = rt.binding_on_layer(1, ControllerKey::B);
+        assert_eq!(b1.action, ButtonAction::Remap(ControllerKey::X));
+        assert_eq!(b1.turbo.unwrap().frequency, 10);
+        assert_eq!(
+            rt.binding_on_layer(2, ControllerKey::Up).action,
+            ButtonAction::Remap(ControllerKey::Rb)
+        );
+
+        // Removing layer 2 trigger & clearing layer 2 trims cleanly back to 2 layers.
+        rt.set_binding(ControllerKey::C, &ButtonBinding::default());
+        rt.clear_layer(2);
+        rt.trim_unused_layers();
+        assert_eq!(rt.layers.len(), 2);
+        let wire2 = rt.encode_enveloped().unwrap();
+        let rt2 = XmulDocument::parse_enveloped(&wire2).unwrap();
+        assert_eq!(rt2.layers.len(), 2);
+    }
+
+    #[test]
+    fn profile_file_dedup_and_library_bundle_round_trip() {
+        use crate::backup::{ProfileFile, ProfileLibraryBundle, ProfileSnapshot};
+        use crate::xmul::XmulDocument;
+
+        let mut doc1 = XmulDocument::default_v10();
+        doc1.set_profile_name("Alpha");
+        let snap1 = ProfileSnapshot {
+            index: 0,
+            mapping: FactoryData::mapping(0),
+            lighting: FactoryData::lighting(),
+            macro_bytes: Vec::new(),
+            xmul: Some(doc1),
+            lght_v2: None,
+        };
+        let pf1 = ProfileFile::from_snapshot("id-1".into(), 130, &snap1);
+        assert!(pf1.is_xmul());
+        assert_eq!(pf1.name, "Alpha");
+
+        let mut pf2 = pf1.clone();
+        pf2.id = "id-2".into();
+        pf2.name = "Alpha Copy".into();
+        assert!(pf1.payload_equal(&pf2));
+
+        let mut pf3 = pf1.clone();
+        pf3.mapping = base64_encode(&FactoryData::mapping(0).bytes);
+        assert!(!pf3.is_xmul());
+        assert!(!pf1.payload_equal(&pf3));
+
+        let bundle = ProfileLibraryBundle::new(vec![pf1.clone(), pf3.clone()]);
+        let json = bundle.encode_json().unwrap();
+        let parsed = ProfileLibraryBundle::decode_json(&json).unwrap();
+        assert_eq!(parsed.profiles.len(), 2);
+        assert_eq!(parsed.profiles[0].name, "Alpha");
+        assert!(!parsed.profiles[1].is_xmul());
+    }
 }

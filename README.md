@@ -11,7 +11,7 @@
   <a href="https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases">
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge" alt="Platform Windows 10/11 (x64)" />
   </a>
-  <a href="#why-openstation">
+  <a href="#key-features">
     <img src="https://img.shields.io/badge/Firmware-7.1.x%20%7C%207.2.x-107C41?style=for-the-badge" alt="Firmware 7.1.x and 7.2.x" />
   </a>
   <a href="#license">
@@ -24,7 +24,7 @@
 
 <p align="center">
   <strong>A fast, open-source, driver-free Windows configurator for the Flydigi Vader 5 Pro.</strong><br />
-  Replace bloated vendor software with full onboard profile control, native gyro response curves, hardware gyro Y-axis inversion on 7.2.2.8, trigger turbo toggle, live XInput testing, and automatic backups.
+  Everything in one crisp native app: unlimited local profiles with drag-and-drop slot swapping and visual mapping previews, onboard shift layers, native gyro curves &amp; hardware Y-axis inversion on 7.2.2.8, independent trigger haptics, real-time RGB preview, an all-in-one live controller tester, and smart backups.
 </p>
 
 <p align="center">
@@ -37,17 +37,18 @@
 
 ---
 
-## Why OpenStation?
+## Key Features
 
-Flydigi Space Station splits features across desktop and web apps, installs kernel drivers, and leaves gaps between firmware branches. **OpenStation** brings everything into one clean native Windows app that talks directly to your controller over standard HID (`0xFFA0`):
+**OpenStation** brings complete Vader 5 Pro configuration into one lightweight native Windows app that talks directly to your controller over standard HID (`0xFFA0`) — no background services, no web wrappers, and no kernel drivers:
 
-- **Zero kernel drivers required** — 100% user-mode Windows app (no ViGEmBus, no HidHide, no PawnIO).
-- **Supports both official firmware branches** — automatically adapts between Legacy **7.1.x** (`layout 3.2`) and **7.2.x** (`XMUL v10` / `LGHT v2`).
-- **Interchangeable with Space Station 5** — reads and writes the exact same onboard `XMUL v10` records, profile names, macros, and trigger-turbo mappings.
-- **Hardware Gyro Y-Axis Inversion (on 7.2.2.8)** — flips gyro Y (or X) directly in the controller's onboard flash so it works across PC, Steam, and consoles with zero background software.
-- **Native Gyro Response Curves & Live Stick Testing** — tune ramp-up speed with draggable 2-point curves (**Linear**, **Fast Ramp**, **Instant**, **Delayed**, **Custom**) and watch real XInput gyro-to-stick deflection live.
-- **One-Click Official Firmware Upgrades** — SHA-256-verified official `7.1.5.4 -> 7.2.2.8` upgrade wizard with automatic SI backup first and separate wired/receiver steps.
-- **Safe Backups & Auto Update Checks** — auto-backs up all 4 profiles on first connect and checks GitHub Releases for new OpenStation versions.
+- **Unlimited Local Profile Library & Drag-and-Drop Slot Manager** — move past the 4-slot onboard limit with ease. Save drafts or onboard slots to your PC, drag local profiles directly onto **Slots 1–4** (displaced slots are automatically archived to Local if not already saved so nothing is ever lost), drag between slots to reorder, search/rename/duplicate, and export or import individual `.ovprofile` files or a full PC-to-PC bundle (`openstation-profiles.json`).
+- **Instant Visual Mapping Previews** — click the **Eye** icon on any profile in your local library to inspect every custom remap, macro, turbo flag, and shift layer directly on the Vader 5 Pro diagram — plus stick deadzones, gyro target, and lighting effect — before loading it onto your controller.
+- **Onboard Shift Layers (`7.2.x`)** — add up to 3 color-coded shift layers (`Shift 1`–`Shift 3`) inside **Button Mapping** with **Hold to Shift** or **Toggle Layer** triggers, per-layer remaps & turbo, Base trigger indicators, and one-click jumping between layers.
+- **Hardware Gyro Y-Axis Inversion & Native Response Curves (`7.2.2.8`)** — flip gyro Y (or X) directly in the controller's onboard flash so it works on PC, Steam, and consoles with zero background software, and shape ramp-up feel with draggable 2-point curves (**Linear**, **Fast Ramp**, **Instant**, **Delayed**, **Custom**).
+- **Independent Trigger & Grip Vibration** — toggle **Follow Rumble (Wave)** on `7.2.2.8` with unpressed trigger vibration support and fire **Left Grip**, **Right Grip**, **Left Trigger**, and **Right Trigger** motors independently with instant response and no queued bursts.
+- **Real-Time 10-LED RGB Arch Preview & All-in-One Live Tester** — watch smooth 60 fps lighting previews directly on the controller's bottom light bar, and test everything on a single unified panel overlaying live thumbstick vectors, `1x–10x` zoom, and 36-sector circularity directly onto the sticks — alongside borderless sculpted shoulder/paddle cutouts, `Mapping` / `Original` output switching, grip vibration testing, and true hardware XInput polling rate (`Hz`).
+- **Driver-Free, Cross-Branch & Verified** — 100% user-mode Windows app (no ViGEmBus, no HidHide, no PawnIO) over USB-C or 2.4 GHz receiver. Automatically adapts between Legacy **7.1.x** (`layout 3.2`) and **7.2.x** (`XMUL v10` / `LGHT v2`), reading and writing native onboard records with byte-for-byte verification.
+- **Smart Auto-Backups, Guided Official Firmware Wizard & Clean Updates** — auto-backups only trigger when onboard profiles change, keep a tidy rolling cap of 5 `auto-*` files (never deleting `manual-*` or `pre-fw-backup-*`), and display real profile names. Includes a SHA-256-verified official `7.1.5.4 -> 7.2.2.8` upgrade wizard with automatic SI backup, GitHub release update checks, and clean in-place Setup updates.
 
 > [!WARNING]
 > **Firmware Upgrade vs Rollback Status**
@@ -58,13 +59,21 @@ Flydigi Space Station splits features across desktop and web apps, installs kern
 
 ## Screenshots
 
-| Button Mapping | Analog Sticks |
+| Button Mapping & Shift Layers | Analog Sticks |
 | :---: | :---: |
-| ![Button Mapping](screenshots/01-openstation-buttons.png) | ![Analog Sticks](screenshots/02-openstation-sticks.png) |
+| ![Button Mapping & Shift Layers](screenshots/01-openstation-buttons.png) | ![Analog Sticks](screenshots/02-openstation-sticks.png) |
 
-| Triggers & Rumble | Official Firmware Wizard |
+| Triggers & Haptics | RGB Lighting Preview |
 | :---: | :---: |
-| ![Triggers](screenshots/03-openstation-triggers.png) | ![Firmware Wizard](screenshots/04-openstation-firmwareupdate.png) |
+| ![Triggers & Haptics](screenshots/03-openstation-triggers.png) | ![RGB Lighting Preview](screenshots/04-openstation-lighting.png) |
+
+| Live Controller Test | Profile Library & Drag-and-Drop Slot Manager |
+| :---: | :---: |
+| ![Live Controller Test](screenshots/05-openstation-test.png) | ![Profile Library & Drag-and-Drop Slot Manager](screenshots/06-openstation-library.png) |
+
+| Visual Profile Mapping Preview | Official Firmware Upgrade & Rollback Wizard |
+| :---: | :---: |
+| ![Visual Profile Mapping Preview](screenshots/07-openstation-library-preview.png) | ![Official Firmware Upgrade & Rollback Wizard](screenshots/08-openstation-firmwareupdate.png) |
 
 ---
 
@@ -76,9 +85,9 @@ OpenStation communicates directly with the Vader 5 Pro's vendor configuration in
 
 ## Installation
 
-1. Download **`OpenStation-Setup.exe`** from the [Releases](https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases) page *(recommended for normal use; includes Start Menu/Desktop shortcuts, optional tray autostart, and a clean uninstaller)*.
-2. Standalone **`OpenStation.exe`** is also attached to releases for quick portable testing.
-3. Close Flydigi Space Station before connecting if it holds exclusive access to the controller.
+1. Download **`OpenStation-Setup-v<version>.exe`** from the [Releases](https://github.com/kllakm/OpenStation-for-Vader-5-Pro/releases) page *(recommended for normal use; includes Start Menu/Desktop shortcuts, optional tray autostart, clean uninstaller, and automatic in-place updates that preserve your backups, profiles, and preferences)*.
+2. Standalone **`OpenStation-v<version>.exe`** is also attached to releases for quick portable testing.
+3. Close any other controller configurator software before connecting if it holds exclusive HID access.
 
 ---
 
@@ -91,8 +100,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 Outputs:
-- `dist\OpenStation-Setup.exe` (dark-mode Rust installer & uninstaller)
-- `dist\OpenStation.exe` (standalone portable binary)
+- `dist\OpenStation-Setup-v<version>.exe` (dark-mode Rust installer & uninstaller)
+- `dist\OpenStation-v<version>.exe` (standalone portable binary)
 
 ---
 

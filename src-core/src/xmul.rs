@@ -12,7 +12,7 @@ use crate::keys::ControllerKey;
 use crate::macros::{Macro, MacroEvent, MacroPlayback, MacroStep};
 use crate::profile::{
     ButtonAction, ButtonBinding, GripMotor, GripVibration, GyroActivation, GyroCurveSettings,
-    GyroGateKey, GyroSettings, GyroTarget, Side, StickCurve, StickSettings, TriggerGear,
+    GyroGateKey, GyroSettings, GyroTarget, ShiftMode, Side, StickCurve, StickSettings, TriggerGear,
     TriggerTravel, TriggerVibration, TurboConfig, TurboMode,
 };
 use crate::protocol::crc16_ccitt;
@@ -1041,10 +1041,14 @@ impl XmulDocument {
     // ---- High-level OpenStation accessors & mutators ----
 
     pub fn binding(&self, key: ControllerKey) -> ButtonBinding {
+        self.binding_on_layer(0, key)
+    }
+
+    pub fn binding_on_layer(&self, layer_idx: usize, key: ControllerKey) -> ButtonBinding {
         let Some(src) = key_to_xmul(key) else {
             return ButtonBinding::default();
         };
-        let Some(layer) = self.layers.first() else {
+        let Some(layer) = self.layers.get(layer_idx) else {
             return ButtonBinding::default();
         };
         let Some(act) = layer.activators.iter().find(|a| a.source == src) else {
@@ -1122,6 +1126,20 @@ impl XmulDocument {
                         turbo: None,
                     }
                 }
+                ACTION_SHIFT => ButtonBinding {
+                    action: ButtonAction::ShiftLayer {
+                        layer: a.b1,
+                        mode: ShiftMode::Hold,
+                    },
+                    turbo: None,
+                },
+                ACTION_LAYER => ButtonBinding {
+                    action: ButtonAction::ShiftLayer {
+                        layer: a.b1,
+                        mode: ShiftMode::Toggle,
+                    },
+                    turbo: None,
+                },
                 ACTION_KEY | ACTION_MOUSE | ACTION_MOVE | ACTION_SCROLL => ButtonBinding {
                     action: ButtonAction::KeyboardMouse,
                     turbo: None,
@@ -1136,14 +1154,83 @@ impl XmulDocument {
         }
     }
 
+    pub fn clear_layer(&mut self, layer_idx: usize) {
+        if layer_idx > 0 {
+            if let Some(layer) = self.layers.get_mut(layer_idx) {
+                layer.activators.clear();
+                layer.macros.clear();
+            }
+        }
+    }
+
+    /// Removes trailing empty shift layers that are neither referenced by Base triggers
+    /// nor populated with activators/macros/zones.
+    pub fn trim_unused_layers(&mut self) {
+        let mut max_needed: usize = 0;
+        if let Some(base) = self.layers.first() {
+            for act in &base.activators {
+                for &(_, ref action) in &act.bindings {
+                    if matches!(action.kind, ACTION_SHIFT | ACTION_LAYER) {
+                        let t = action.b1 as usize;
+                        if t < XMUL_MAX_LAYERS {
+                            max_needed = max_needed.max(t);
+                        }
+                    }
+                }
+            }
+        }
+        for (idx, layer) in self.layers.iter().enumerate() {
+            let populated = !layer.activators.is_empty()
+                || !layer.macros.is_empty()
+                || layer.trigger_zones.iter().any(|z| z.enabled)
+                || layer.stick_zones.iter().any(|z| z.enabled);
+            if populated && idx < XMUL_MAX_LAYERS {
+                max_needed = max_needed.max(idx);
+            }
+        }
+        let target_len = (max_needed + 1).clamp(1, XMUL_MAX_LAYERS);
+        if self.layers.len() > target_len {
+            self.layers.truncate(target_len);
+        }
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            layer.id = i as u8;
+        }
+    }
+
     pub fn set_binding(&mut self, key: ControllerKey, binding: &ButtonBinding) {
+        self.set_binding_on_layer(0, key, binding);
+    }
+
+    pub fn set_binding_on_layer(
+        &mut self,
+        layer_idx: usize,
+        key: ControllerKey,
+        binding: &ButtonBinding,
+    ) {
+        if layer_idx >= XMUL_MAX_LAYERS {
+            return;
+        }
         let Some(src) = key_to_xmul(key) else {
             return;
         };
-        if self.layers.is_empty() {
-            self.layers.push(XmulLayer::empty(0));
+        while self.layers.len() <= layer_idx {
+            let next_id = self.layers.len() as u8;
+            self.layers.push(XmulLayer::empty(next_id));
         }
-        let layer = &mut self.layers[0];
+        // If assigning a shift-layer trigger on Base, ensure the target layer exists first
+        // so strict XMUL validation (`target < layers`) always passes.
+        if layer_idx == 0 {
+            if let ButtonAction::ShiftLayer { layer: target, .. } = binding.action {
+                let t = target as usize;
+                if (1..XMUL_MAX_LAYERS).contains(&t) {
+                    while self.layers.len() <= t {
+                        let next_id = self.layers.len() as u8;
+                        self.layers.push(XmulLayer::empty(next_id));
+                    }
+                }
+            }
+        }
+        let layer = &mut self.layers[layer_idx];
         let old_macro_ids: Vec<u8> = layer
             .activators
             .iter()
@@ -1310,6 +1397,31 @@ impl XmulDocument {
                             b3: 0,
                         },
                     )
+                }
+                ButtonAction::ShiftLayer { layer: target, mode } => {
+                    if layer_idx != 0 || target == 0 || (target as usize) >= XMUL_MAX_LAYERS {
+                        return;
+                    }
+                    match mode {
+                        ShiftMode::Hold => (
+                            ON_HOLD,
+                            XmulAction {
+                                kind: ACTION_SHIFT,
+                                b1: target,
+                                b2: 0,
+                                b3: 0,
+                            },
+                        ),
+                        ShiftMode::Toggle => (
+                            ON_PRESS,
+                            XmulAction {
+                                kind: ACTION_LAYER,
+                                b1: target,
+                                b2: 0,
+                                b3: 0,
+                            },
+                        ),
+                    }
                 }
                 ButtonAction::KeyboardMouse | ButtonAction::Unknown(_) => return,
             },

@@ -269,8 +269,8 @@ export const SticksView: React.FC<Props> = ({
           <div
             className="relative select-none"
             style={{
-              width: 'min(94cqw, calc(94cqh * 1.6))',
-              height: 'min(94cqh, calc(94cqw / 1.6))',
+              width: 'min(94cqw, calc(94cqh * 1.6), 900px)',
+              height: 'min(94cqh, calc(94cqw / 1.6), 562.5px)',
             }}
           >
             <img

@@ -4,6 +4,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { api } from '../api';
@@ -238,22 +239,46 @@ export const ControllerView: React.FC<Props> = ({
 
       {/* Backups & Switch Mode */}
       <div className="os-card flex flex-col gap-3 rounded-2xl p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-white">Backups & Switch Sync</h2>
-          <button
-            onClick={async () => {
-              try {
-                await api.createBackup('manual');
-                loadBackups();
-                notify('Full backup saved to %APPDATA%\\OpenStation\\Backups', 'ok');
-              } catch (e) {
-                notify(String(e), 'err');
-              }
-            }}
-            className="os-btn-primary flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium"
-          >
-            <Download className="h-3.5 w-3.5" /> Backup Now
-          </button>
+          <div className="flex items-center gap-1.5">
+            {backups.filter((b) => b.filename.startsWith('auto-')).length > 5 && (
+              <button
+                onClick={async () => {
+                  try {
+                    const removed = await api.cleanupAutoBackups();
+                    loadBackups();
+                    notify(
+                      removed > 0
+                        ? `Removed ${removed} duplicate / old auto-backup${removed === 1 ? '' : 's'}`
+                        : 'Auto-backups are already clean',
+                      'ok'
+                    );
+                  } catch (e) {
+                    notify(String(e), 'err');
+                  }
+                }}
+                className="os-btn-ghost flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs"
+                title="Remove duplicate and excess auto-backups (keeps latest 5 unique)"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Prune Old
+              </button>
+            )}
+            <button
+              onClick={async () => {
+                try {
+                  await api.createBackup('manual');
+                  loadBackups();
+                  notify('Full backup saved to %APPDATA%\\OpenStation\\Backups', 'ok');
+                } catch (e) {
+                  notify(String(e), 'err');
+                }
+              }}
+              className="os-btn-primary flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium"
+            >
+              <Download className="h-3.5 w-3.5" /> Backup Now
+            </button>
+          </div>
         </div>
 
         <div className="flex max-h-[140px] flex-col gap-1.5 overflow-y-auto">
@@ -265,23 +290,40 @@ export const ControllerView: React.FC<Props> = ({
                 key={b.filename}
                 className="flex items-center justify-between rounded-lg border border-white/8 bg-white/3 px-3 py-2 text-xs"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-white">{b.filename}</div>
-                  <div className="text-[10px] text-zinc-400">
+                  <div className="truncate text-[10px] text-zinc-400">
                     FW {b.firmware ?? '—'} · {b.profileNames.join(', ')}
                   </div>
                 </div>
-                <button
-                  onClick={() =>
-                    runAction(
-                      () => api.restoreBackup(b.filename),
-                      `Restored all profiles from ${b.filename}`
-                    )
-                  }
-                  className="os-btn-ghost ml-2 flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px]"
-                >
-                  <Upload className="h-3 w-3" /> Restore
-                </button>
+                <div className="ml-2 flex shrink-0 items-center gap-1">
+                  <button
+                    onClick={() =>
+                      runAction(
+                        () => api.restoreBackup(b.filename),
+                        `Restored all profiles from ${b.filename}`
+                      )
+                    }
+                    className="os-btn-ghost flex items-center gap-1 rounded px-2 py-1 text-[11px]"
+                  >
+                    <Upload className="h-3 w-3" /> Restore
+                  </button>
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api.deleteBackup(b.filename);
+                        loadBackups();
+                        notify(`Deleted ${b.filename}`, 'ok');
+                      } catch (e) {
+                        notify(String(e), 'err');
+                      }
+                    }}
+                    className="os-btn-ghost flex items-center justify-center rounded p-1 text-zinc-400 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300"
+                    title={`Delete ${b.filename}`}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             ))
           )}

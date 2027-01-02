@@ -10,7 +10,7 @@ use firmware_kit::{FirmwareProgressDto, FirmwareWizardStatusDto};
 use host_engine::{
     apply_stick_host_markers, ActiveHostProfile, HostEngine, HostMappingStore, ProfileHostMappings,
 };
-use openstation_core::backup::{DeviceBackup, ProfileFile, ProfileSnapshot};
+use openstation_core::backup::{DeviceBackup, ProfileFile, ProfileLibraryBundle, ProfileSnapshot};
 use openstation_core::device::VaderDevice;
 use openstation_core::factory::FactoryData;
 use openstation_core::input::InputState;
@@ -118,6 +118,8 @@ pub struct ProfileDto {
     #[serde(rename = "isFactoryDefault")]
     pub is_factory_default: bool,
     pub bindings: BTreeMap<ControllerKey, ButtonBinding>,
+    #[serde(default, rename = "shiftLayers")]
+    pub shift_layers: Vec<BTreeMap<ControllerKey, ButtonBinding>>,
     #[serde(rename = "leftStick")]
     pub left_stick: StickSettings,
     #[serde(rename = "rightStick")]
@@ -183,13 +185,15 @@ pub struct XInputStateDto {
 pub struct LiveInputDto {
     pub active: bool,
     pub hz: u32,
+    #[serde(rename = "xinputHz")]
+    pub xinput_hz: u32,
     pub state: InputState,
     #[serde(rename = "mappedOutput")]
     pub mapped_output: Option<XInputStateDto>,
 }
 
 #[cfg(windows)]
-fn read_xinput_state() -> Option<XInputStateDto> {
+fn read_xinput_raw() -> Option<(u8, u32, XInputStateDto)> {
     use std::sync::OnceLock;
     use windows::core::{PCSTR, PCWSTR};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -256,28 +260,36 @@ fn read_xinput_state() -> Option<XInputStateDto> {
                     buttons.push(key);
                 }
             }
-            return Some(XInputStateDto {
-                slot: slot as u8,
-                buttons,
-                left_stick: [
-                    norm_axis(raw.gamepad.s_thumb_lx),
-                    norm_axis(raw.gamepad.s_thumb_ly),
-                ],
-                right_stick: [
-                    norm_axis(raw.gamepad.s_thumb_rx),
-                    norm_axis(raw.gamepad.s_thumb_ry),
-                ],
-                left_trigger: raw.gamepad.b_left_trigger as f64 / 255.0,
-                right_trigger: raw.gamepad.b_right_trigger as f64 / 255.0,
-            });
+            return Some((
+                slot as u8,
+                raw.dw_packet_number,
+                XInputStateDto {
+                    slot: slot as u8,
+                    buttons,
+                    left_stick: [
+                        norm_axis(raw.gamepad.s_thumb_lx),
+                        norm_axis(raw.gamepad.s_thumb_ly),
+                    ],
+                    right_stick: [
+                        norm_axis(raw.gamepad.s_thumb_rx),
+                        norm_axis(raw.gamepad.s_thumb_ry),
+                    ],
+                    left_trigger: raw.gamepad.b_left_trigger as f64 / 255.0,
+                    right_trigger: raw.gamepad.b_right_trigger as f64 / 255.0,
+                },
+            ));
         }
     }
     None
 }
 
 #[cfg(not(windows))]
-fn read_xinput_state() -> Option<XInputStateDto> {
+fn read_xinput_raw() -> Option<(u8, u32, XInputStateDto)> {
     None
+}
+
+fn read_xinput_state() -> Option<XInputStateDto> {
+    read_xinput_raw().map(|(_, _, dto)| dto)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,6 +309,23 @@ pub struct LibraryEntryDto {
     pub saved: String,
     #[serde(rename = "deviceType")]
     pub device_type: u8,
+    #[serde(rename = "isXmul")]
+    pub is_xmul: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwapLibraryResultDto {
+    pub device: DeviceStateDto,
+    pub library: Vec<LibraryEntryDto>,
+    #[serde(rename = "archivedDisplaced")]
+    pub archived_displaced: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportBundleResultDto {
+    pub imported: usize,
+    pub skipped: usize,
+    pub library: Vec<LibraryEntryDto>,
 }
 
 // ---------- Telemetry & Session ----------
@@ -500,16 +529,56 @@ pub struct AppState {
     host_engine: Arc<Mutex<HostEngine>>,
     tray_refs: Arc<Mutex<Option<TrayMenuRefs>>>,
     fw_progress: Arc<Mutex<FirmwareProgressDto>>,
+    xinput_polling: Arc<std::sync::atomic::AtomicBool>,
+    xinput_hz: Arc<std::sync::atomic::AtomicU32>,
+    motor_test_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
     fn new() -> Self {
+        let xinput_polling = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let xinput_hz = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let poll_flag = xinput_polling.clone();
+        let hz_out = xinput_hz.clone();
+        std::thread::spawn(move || {
+            let mut last_pkt: Option<(u8, u32)> = None;
+            let mut timestamps = std::collections::VecDeque::<Instant>::new();
+            loop {
+                if !poll_flag.load(Ordering::Relaxed) {
+                    last_pkt = None;
+                    timestamps.clear();
+                    hz_out.store(0, Ordering::Relaxed);
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    continue;
+                }
+                let now = Instant::now();
+                if let Some((slot, pkt, _)) = read_xinput_raw() {
+                    if last_pkt.is_some_and(|(ls, lp)| ls == slot && lp != pkt) {
+                        timestamps.push_back(now);
+                    }
+                    last_pkt = Some((slot, pkt));
+                } else {
+                    last_pkt = None;
+                }
+                while timestamps
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) > std::time::Duration::from_secs(1))
+                {
+                    timestamps.pop_front();
+                }
+                hz_out.store(timestamps.len() as u32, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
         Self {
             session: Arc::new(Mutex::new(ControllerSession::new())),
             telemetry: Arc::new(Mutex::new(LiveTelemetry::default())),
             host_engine: Arc::new(Mutex::new(HostEngine::new())),
             tray_refs: Arc::new(Mutex::new(None)),
             fw_progress: Arc::new(Mutex::new(FirmwareProgressDto::default())),
+            xinput_polling,
+            xinput_hz,
+            motor_test_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -555,8 +624,13 @@ impl AppState {
 fn lighting_preview_frames(cfg: &LightingConfig) -> Vec<Vec<String>> {
     let frames = cfg.frame_count();
     let leds = cfg.led_count();
-    let mut out = Vec::with_capacity(frames);
-    for f in 0..frames {
+    if frames == 0 || leds == 0 {
+        return Vec::new();
+    }
+    let start = cfg.loop_start().min(frames - 1);
+    let end = cfg.loop_end().min(frames - 1).max(start);
+    let mut out = Vec::with_capacity(end - start + 1);
+    for f in start..=end {
         let mut row = Vec::with_capacity(leds);
         for l in 0..leds {
             row.push(cfg.color(f, l).hex());
@@ -641,6 +715,14 @@ fn snapshot_to_dto(
         for &key in ControllerKey::REMAPPABLE {
             bindings.insert(key, xmul.binding(key));
         }
+        let mut shift_layers = Vec::new();
+        for layer_idx in 1..xmul.layers.len() {
+            let mut lmap = BTreeMap::new();
+            for &key in ControllerKey::REMAPPABLE {
+                lmap.insert(key, xmul.binding_on_layer(layer_idx, key));
+            }
+            shift_layers.push(lmap);
+        }
         let lighting = snap
             .lght_v2
             .as_ref()
@@ -665,6 +747,7 @@ fn snapshot_to_dto(
             data_version: 0,
             is_factory_default,
             bindings,
+            shift_layers,
             left_stick: xmul.stick(Side::Left),
             right_stick: xmul.stick(Side::Right),
             left_trigger: xmul.trigger(Side::Left),
@@ -690,6 +773,7 @@ fn snapshot_to_dto(
         data_version: snap.mapping.data_version(),
         is_factory_default,
         bindings,
+        shift_layers: Vec::new(),
         left_stick: snap.mapping.stick(Side::Left),
         right_stick: snap.mapping.stick(Side::Right),
         left_trigger: snap.mapping.trigger(Side::Left),
@@ -711,6 +795,17 @@ fn apply_dto_to_xmul(base: &XmulDocument, dto: &ProfileDto) -> (XmulDocument, Lg
     for (&key, binding) in &dto.bindings {
         doc.set_binding(key, binding);
     }
+    let keep_shift = dto.shift_layers.len().min(openstation_core::xmul::XMUL_MAX_LAYERS - 1);
+    for lidx in (keep_shift + 1)..doc.layers.len() {
+        doc.clear_layer(lidx);
+    }
+    for (i, layer_map) in dto.shift_layers.iter().enumerate().take(3) {
+        let layer_idx = i + 1;
+        for (&key, binding) in layer_map {
+            doc.set_binding_on_layer(layer_idx, key, binding);
+        }
+    }
+    doc.trim_unused_layers();
     doc.set_stick(Side::Left, &dto.left_stick);
     doc.set_stick(Side::Right, &dto.right_stick);
     doc.set_trigger(Side::Left, dto.left_trigger);
@@ -835,11 +930,19 @@ async fn connect_device(state: State<'_, AppState>) -> Result<DeviceStateDto, St
         if !s.auto_backup_done {
             if let Some(ref di) = info {
                 let backup = DeviceBackup::from_snapshots(di, uid.clone(), &snapshots);
-                if let Ok(path) = backup.save_default("auto") {
-                    s.last_auto_backup = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned());
+                let unchanged = DeviceBackup::latest_auto_backup()
+                    .map(|(_, prev)| prev.profiles_equal(&backup))
+                    .unwrap_or(false);
+                if !unchanged {
+                    if let Ok(path) = backup.save_default("auto") {
+                        s.last_auto_backup = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned());
+                    }
+                } else {
+                    s.last_auto_backup = None;
                 }
+                let _ = DeviceBackup::prune_auto_backups(5);
             }
             s.auto_backup_done = true;
         }
@@ -1185,7 +1288,38 @@ async fn rumble_test(
 }
 
 #[tauri::command]
+async fn test_motors(
+    state: State<'_, AppState>,
+    grip_left: u8,
+    grip_right: u8,
+    trigger_left: u8,
+    trigger_right: u8,
+    duration_ms: Option<u32>,
+) -> Result<(), String> {
+    if state
+        .motor_test_busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let session = state.session.clone();
+    let busy_flag = state.motor_test_busy.clone();
+    let dur = duration_ms.unwrap_or(350);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let s = session.lock();
+        let dev = s.device.as_ref().ok_or("No controller connected.")?;
+        dev.test_motors(grip_left, grip_right, trigger_left, trigger_right, dur)
+            .map_err(|e| e.to_string())
+    })
+    .await;
+    busy_flag.store(false, Ordering::Release);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn set_ui_stream(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    state.xinput_polling.store(enabled, Ordering::Relaxed);
     let mut s = state.session.lock();
     s.ui_stream_requested = enabled;
     s.sync_host_and_stream(&state.host_engine);
@@ -1221,6 +1355,7 @@ async fn get_live_input(state: State<'_, AppState>) -> Result<LiveInputDto, Stri
     Ok(LiveInputDto {
         active,
         hz: if active { t.hz } else { 0 },
+        xinput_hz: state.xinput_hz.load(Ordering::Relaxed),
         state: t.last_state.clone(),
         mapped_output: read_xinput_state(),
     })
@@ -1367,6 +1502,21 @@ async fn list_backups() -> Result<Vec<BackupInfoDto>, String> {
 }
 
 #[tauri::command]
+async fn delete_backup(filename: String) -> Result<(), String> {
+    let safe = safe_filename(&filename)?;
+    let path = DeviceBackup::default_directory().join(safe);
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn cleanup_auto_backups() -> Result<usize, String> {
+    Ok(DeviceBackup::cleanup_duplicate_auto_backups(5))
+}
+
+#[tauri::command]
 async fn restore_backup(
     state: State<'_, AppState>,
     filename: String,
@@ -1402,6 +1552,178 @@ fn library_path(id: &str) -> Result<PathBuf, String> {
     Ok(ProfileFile::library_directory().join(format!("{safe}.ovprofile")))
 }
 
+fn unique_library_id() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("prof-{}-{n}", unix_secs())
+}
+
+fn profile_entry_dto(pf: &ProfileFile) -> LibraryEntryDto {
+    LibraryEntryDto {
+        id: pf.id.clone(),
+        name: pf.name.clone(),
+        saved: pf.saved.clone(),
+        device_type: pf.device_type,
+        is_xmul: pf.is_xmul(),
+    }
+}
+
+fn read_all_library_files() -> Vec<ProfileFile> {
+    let dir = ProfileFile::library_directory();
+    if !dir.exists() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("ovprofile") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            if let Ok(pf) = ProfileFile::decode_json(&text) {
+                out.push(pf);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.saved.cmp(&a.saved).then_with(|| b.id.cmp(&a.id)));
+    out
+}
+
+fn list_library_entries() -> Vec<LibraryEntryDto> {
+    read_all_library_files()
+        .iter()
+        .map(profile_entry_dto)
+        .collect()
+}
+
+fn write_profile_file(pf: &ProfileFile) -> Result<LibraryEntryDto, String> {
+    let dir = ProfileFile::library_directory();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = library_path(&pf.id)?;
+    let json = serde_json::to_string_pretty(pf).map_err(|e| e.to_string())?;
+    fs::write(&path, json).map_err(|e| e.to_string())?;
+    Ok(profile_entry_dto(pf))
+}
+
+fn archive_snapshot_if_unique(
+    snap: &ProfileSnapshot,
+    device_type: u8,
+    fallback_name: Option<&str>,
+) -> Result<Option<LibraryEntryDto>, String> {
+    let mut pf = ProfileFile::from_snapshot(unique_library_id(), device_type, snap);
+    if let Some(fb) = fallback_name.map(str::trim).filter(|s| !s.is_empty()) {
+        if pf.name.trim().is_empty() || pf.name == format!("Profile {}", snap.index + 1) {
+            pf.name = fb.to_string();
+        }
+    }
+    if read_all_library_files()
+        .iter()
+        .any(|existing| existing.payload_equal(&pf))
+    {
+        return Ok(None);
+    }
+    write_profile_file(&pf).map(Some)
+}
+
+#[cfg(windows)]
+fn windows_save_file_dialog(
+    default_name: &str,
+    filter_label: &str,
+    ext: &str,
+) -> Option<PathBuf> {
+    use windows::core::{PCSTR, PCWSTR};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *mut u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *mut u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        l_cust_data: isize,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+        pv_reserved: *mut std::ffi::c_void,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    type GetSaveFileNameWFn = unsafe extern "system" fn(*mut OpenFileNameW) -> i32;
+
+    let mut file_buf = vec![0u16; 1024];
+    for (i, ch) in default_name.encode_utf16().take(1020).enumerate() {
+        file_buf[i] = ch;
+    }
+    let filter_str = format!("{filter_label} (*.{ext})\0*.{ext}\0All Files (*.*)\0*.*\0\0");
+    let filter_w: Vec<u16> = filter_str.encode_utf16().collect();
+    let title_w: Vec<u16> = "Export OpenStation Profile(s)\0".encode_utf16().collect();
+    let def_ext_w: Vec<u16> = format!("{ext}\0").encode_utf16().collect();
+
+    unsafe {
+        let dll_w: Vec<u16> = "comdlg32.dll\0".encode_utf16().collect();
+        let hmod = LoadLibraryW(PCWSTR(dll_w.as_ptr())).ok()?;
+        let proc = GetProcAddress(hmod, PCSTR(b"GetSaveFileNameW\0".as_ptr()))?;
+        let get_save: GetSaveFileNameWFn = std::mem::transmute(proc);
+
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: filter_w.as_ptr(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: file_buf.as_mut_ptr(),
+            n_max_file: file_buf.len() as u32,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: std::ptr::null(),
+            lpstr_title: title_w.as_ptr(),
+            flags: 0x0000_0002 | 0x0000_0800 | 0x0000_0008, // OVERWRITEPROMPT | PATHMUSTEXIST | NOCHANGEDIR
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: def_ext_w.as_ptr(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: std::ptr::null(),
+            pv_reserved: std::ptr::null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+        if get_save(&mut ofn) != 0 {
+            let end = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+            let path = String::from_utf16_lossy(&file_buf[..end]);
+            return Some(PathBuf::from(path));
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn windows_save_file_dialog(
+    _default_name: &str,
+    _filter_label: &str,
+    _ext: &str,
+) -> Option<PathBuf> {
+    None
+}
+
 #[tauri::command]
 async fn save_to_library(
     state: State<'_, AppState>,
@@ -1414,53 +1736,418 @@ async fn save_to_library(
         .get(index)
         .ok_or("Profile slot is not loaded.")?;
     let device_type = s.info.as_ref().map(|i| i.device_type).unwrap_or(130);
-    let id = format!("prof-{}", unix_secs());
-    let mut pf = ProfileFile::from_snapshot(id.clone(), device_type, snap);
+    let mut pf = ProfileFile::from_snapshot(unique_library_id(), device_type, snap);
     if let Some(name) = custom_name {
         let trimmed = name.trim();
         if !trimmed.is_empty() {
             pf.name = trimmed.to_string();
         }
     }
-    let dir = ProfileFile::library_directory();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = library_path(&id)?;
-    let json = serde_json::to_string_pretty(&pf).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
-    Ok(LibraryEntryDto {
-        id: pf.id,
-        name: pf.name,
-        saved: pf.saved,
-        device_type: pf.device_type,
-    })
+    write_profile_file(&pf)
+}
+
+#[tauri::command]
+async fn save_draft_to_library(
+    state: State<'_, AppState>,
+    profile: ProfileDto,
+    custom_name: Option<String>,
+) -> Result<LibraryEntryDto, String> {
+    let s = state.session.lock();
+    let base = s
+        .snapshots
+        .get(profile.index)
+        .ok_or("Profile slot is not loaded.")?;
+    let device_type = s.info.as_ref().map(|i| i.device_type).unwrap_or(130);
+    let temp_snap = if let Some(ref base_xmul) = base.xmul {
+        let (doc, lght) = apply_dto_to_xmul(base_xmul, &profile);
+        ProfileSnapshot {
+            index: profile.index,
+            mapping: base.mapping.clone(),
+            lighting: base.lighting.clone(),
+            macro_bytes: Vec::new(),
+            xmul: Some(doc),
+            lght_v2: Some(lght),
+        }
+    } else {
+        let (mapping, lighting, macros) = apply_dto_to_snapshot(base, &profile);
+        ProfileSnapshot {
+            index: profile.index,
+            mapping,
+            lighting,
+            macro_bytes: macros.encoded().unwrap_or_else(|_| base.macro_bytes.clone()),
+            xmul: None,
+            lght_v2: None,
+        }
+    };
+    let mut pf = ProfileFile::from_snapshot(unique_library_id(), device_type, &temp_snap);
+    let desired = custom_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| profile.name.trim());
+    if !desired.is_empty() {
+        pf.name = desired.to_string();
+    }
+    write_profile_file(&pf)
 }
 
 #[tauri::command]
 async fn list_library() -> Result<Vec<LibraryEntryDto>, String> {
-    let dir = ProfileFile::library_directory();
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-        let Ok(entry) = entry else { continue };
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("ovprofile") {
-            continue;
+    Ok(list_library_entries())
+}
+
+#[tauri::command]
+async fn preview_library_entry(id: String) -> Result<ProfileDto, String> {
+    let path = library_path(&id)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let pf = ProfileFile::decode_json(&text).map_err(|e| e.to_string())?;
+    let raw_map =
+        openstation_core::backup::base64_decode(&pf.mapping).map_err(|e| e.to_string())?;
+    let is_xmul = raw_map.len() >= 8 && &raw_map[4..8] == b"XMUL";
+    let macro_bytes = pf
+        .macros
+        .as_deref()
+        .and_then(|m| openstation_core::backup::base64_decode(m).ok())
+        .unwrap_or_default();
+
+    let snap = if is_xmul {
+        let doc = XmulDocument::parse_enveloped(&raw_map).map_err(|e| e.to_string())?;
+        let lght = match pf.lighting {
+            Some(ref ls) => openstation_core::backup::base64_decode(ls)
+                .ok()
+                .and_then(|b| LghtV2Config::parse_enveloped(&b).ok())
+                .unwrap_or_default(),
+            None => LghtV2Config::default(),
+        };
+        ProfileSnapshot {
+            index: 0,
+            mapping: FactoryData::mapping(0),
+            lighting: FactoryData::lighting(),
+            macro_bytes,
+            xmul: Some(doc),
+            lght_v2: Some(lght),
         }
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(pf) = ProfileFile::decode_json(&text) {
-                out.push(LibraryEntryDto {
-                    id: pf.id,
-                    name: pf.name,
-                    saved: pf.saved,
-                    device_type: pf.device_type,
-                });
+    } else {
+        let mapping = MappingProfile::new(raw_map);
+        let lighting = match pf.lighting {
+            Some(ref ls) => openstation_core::backup::base64_decode(ls)
+                .map(LightingConfig::new)
+                .unwrap_or_else(|_| FactoryData::lighting()),
+            None => FactoryData::lighting(),
+        };
+        ProfileSnapshot {
+            index: 0,
+            mapping,
+            lighting,
+            macro_bytes,
+            xmul: None,
+            lght_v2: None,
+        }
+    };
+
+    let mut dto = snapshot_to_dto(&snap, false, ProfileHostMappings::default(), false);
+    if dto.name.trim().is_empty() {
+        dto.name = pf.name;
+    }
+    Ok(dto)
+}
+
+#[tauri::command]
+async fn rename_library_entry(id: String, name: String) -> Result<LibraryEntryDto, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Profile name cannot be empty.".to_string());
+    }
+    let path = library_path(&id)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut pf = ProfileFile::decode_json(&text).map_err(|e| e.to_string())?;
+    pf.name = trimmed.to_string();
+    if pf.is_xmul() {
+        if let Ok(raw) = openstation_core::backup::base64_decode(&pf.mapping) {
+            if let Ok(mut doc) = XmulDocument::parse_enveloped(&raw) {
+                doc.set_profile_name(trimmed);
+                if let Ok(encoded) = doc.encode_enveloped() {
+                    pf.mapping = openstation_core::backup::base64_encode(&encoded);
+                }
             }
         }
     }
-    out.sort_by(|a, b| b.saved.cmp(&a.saved));
-    Ok(out)
+    write_profile_file(&pf)
+}
+
+#[tauri::command]
+async fn duplicate_library_entry(id: String) -> Result<LibraryEntryDto, String> {
+    let path = library_path(&id)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut pf = ProfileFile::decode_json(&text).map_err(|e| e.to_string())?;
+    pf.id = unique_library_id();
+    pf.name = format!("{} (Copy)", pf.name);
+    pf.saved = unix_secs().to_string();
+    write_profile_file(&pf)
+}
+
+#[tauri::command]
+async fn swap_library_into_slot(
+    state: State<'_, AppState>,
+    id: String,
+    target_index: usize,
+    auto_archive_displaced: Option<bool>,
+) -> Result<SwapLibraryResultDto, String> {
+    if target_index >= 4 {
+        return Err("Invalid target slot.".to_string());
+    }
+    let path = library_path(&id)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let pf = ProfileFile::decode_json(&text).map_err(|e| e.to_string())?;
+    let raw_map =
+        openstation_core::backup::base64_decode(&pf.mapping).map_err(|e| e.to_string())?;
+    let is_xmul = raw_map.len() >= 8 && &raw_map[4..8] == b"XMUL";
+
+    let (device, archived_displaced) = {
+        let mut s = state.session.lock();
+        let is_gpa6 = s
+            .device
+            .as_ref()
+            .ok_or("No controller connected.")?
+            .dialect
+            == openstation_core::protocol::ProtocolDialect::Gpa6;
+        if is_xmul != is_gpa6 {
+            return Err(if is_xmul {
+                "This profile requires 7.2.x (XMUL) firmware, but the connected controller is on 7.1.x.".to_string()
+            } else {
+                "This profile is for legacy 7.1.x firmware, but the connected controller is on 7.2.x (XMUL).".to_string()
+            });
+        }
+        let mut archived_name = None;
+        if auto_archive_displaced.unwrap_or(true) {
+            if let Some(old_snap) = s.snapshots.get(target_index) {
+                let device_type = s.info.as_ref().map(|i| i.device_type).unwrap_or(130);
+                let uid = s.uid_key();
+                let fallback = s.host_store.get(&uid, target_index).profile_name;
+                if let Ok(Some(entry)) =
+                    archive_snapshot_if_unique(old_snap, device_type, fallback.as_deref())
+                {
+                    archived_name = Some(entry.name);
+                }
+            }
+        }
+        let dev = s.device.as_ref().ok_or("No controller connected.")?;
+        let after = if is_xmul {
+            let mut doc = XmulDocument::parse_enveloped(&raw_map).map_err(|e| e.to_string())?;
+            doc.version = openstation_core::xmul::XMUL_LAST_VERSION;
+            let lght = match pf.lighting {
+                Some(ref ls) => Some(
+                    LghtV2Config::parse_enveloped(
+                        &openstation_core::backup::base64_decode(ls)
+                            .map_err(|e| e.to_string())?,
+                    )
+                    .map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            };
+            dev.commit_gpa6(target_index, Some(&doc), lght.as_ref())
+                .map_err(|e| e.to_string())?
+        } else {
+            let mapping = MappingProfile::new(raw_map);
+            let lighting = match pf.lighting {
+                Some(ref ls) => Some(LightingConfig::new(
+                    openstation_core::backup::base64_decode(ls).map_err(|e| e.to_string())?,
+                )),
+                None => None,
+            };
+            let macros = match pf.macros {
+                Some(ref ms) => Some(
+                    openstation_core::backup::base64_decode(ms).map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            };
+            dev.commit(
+                target_index,
+                Some(mapping),
+                lighting.as_ref(),
+                None,
+                macros.as_deref(),
+                None,
+            )
+            .map_err(|e| e.to_string())?
+        };
+        let versions = dev.profile_versions().ok();
+        let trigger_haptics = dev.read_trigger_haptics().ok().filter(|h| h.available);
+        s.versions = versions;
+        if trigger_haptics.is_some() {
+            s.trigger_haptics = trigger_haptics;
+        }
+        if let Some(slot) = s.snapshots.get_mut(target_index) {
+            *slot = after;
+        }
+        let uid = s.uid_key();
+        let mut hm = s.host_store.get(&uid, target_index);
+        hm.profile_name = Some(pf.name.clone());
+        s.host_store.set(&uid, target_index, hm);
+        let _ = s.host_store.save();
+        s.sync_host_and_stream(&state.host_engine);
+        (s.to_dto(&state.host_engine, None), archived_name)
+    };
+    state.update_tray();
+    Ok(SwapLibraryResultDto {
+        device,
+        library: list_library_entries(),
+        archived_displaced,
+    })
+}
+
+#[tauri::command]
+async fn swap_onboard_slots(
+    state: State<'_, AppState>,
+    from_index: usize,
+    to_index: usize,
+) -> Result<DeviceStateDto, String> {
+    if from_index >= 4 || to_index >= 4 {
+        return Err("Invalid slot index.".to_string());
+    }
+    let dto = {
+        let mut s = state.session.lock();
+        if from_index == to_index {
+            return Ok(s.to_dto(&state.host_engine, None));
+        }
+        let a = s
+            .snapshots
+            .get(from_index)
+            .cloned()
+            .ok_or("Source slot not loaded.")?;
+        let b = s
+            .snapshots
+            .get(to_index)
+            .cloned()
+            .ok_or("Target slot not loaded.")?;
+        let dev = s.device.as_ref().ok_or("No controller connected.")?;
+        let (new_a, new_b) = if let (Some(ax), Some(bx)) = (&a.xmul, &b.xmul) {
+            let na = dev
+                .commit_gpa6(to_index, Some(ax), a.lght_v2.as_ref())
+                .map_err(|e| e.to_string())?;
+            let nb = dev
+                .commit_gpa6(from_index, Some(bx), b.lght_v2.as_ref())
+                .map_err(|e| e.to_string())?;
+            (na, nb)
+        } else {
+            let na = dev
+                .commit(
+                    to_index,
+                    Some(a.mapping.clone()),
+                    Some(&a.lighting),
+                    None,
+                    Some(&a.macro_bytes),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            let nb = dev
+                .commit(
+                    from_index,
+                    Some(b.mapping.clone()),
+                    Some(&b.lighting),
+                    None,
+                    Some(&b.macro_bytes),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            (na, nb)
+        };
+        let versions = dev.profile_versions().ok();
+        let trigger_haptics = dev.read_trigger_haptics().ok().filter(|h| h.available);
+        s.versions = versions;
+        if trigger_haptics.is_some() {
+            s.trigger_haptics = trigger_haptics;
+        }
+        if let Some(slot) = s.snapshots.get_mut(to_index) {
+            *slot = new_a;
+        }
+        if let Some(slot) = s.snapshots.get_mut(from_index) {
+            *slot = new_b;
+        }
+        let uid = s.uid_key();
+        let ha = s.host_store.get(&uid, from_index);
+        let hb = s.host_store.get(&uid, to_index);
+        s.host_store.set(&uid, to_index, ha);
+        s.host_store.set(&uid, from_index, hb);
+        let _ = s.host_store.save();
+        s.sync_host_and_stream(&state.host_engine);
+        s.to_dto(&state.host_engine, None)
+    };
+    state.update_tray();
+    Ok(dto)
+}
+
+#[tauri::command]
+async fn export_library_bundle(profile_id: Option<String>) -> Result<Option<String>, String> {
+    let (default_name, filter_label, ext, json) = if let Some(id) = profile_id {
+        let path = library_path(&id)?;
+        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let pf = ProfileFile::decode_json(&text).map_err(|e| e.to_string())?;
+        let safe_name: String = pf
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let base = if safe_name.is_empty() { "profile".to_string() } else { safe_name };
+        let out_json = serde_json::to_string_pretty(&pf).map_err(|e| e.to_string())?;
+        (
+            format!("{base}.ovprofile"),
+            "OpenStation Profile",
+            "ovprofile",
+            out_json,
+        )
+    } else {
+        let files = read_all_library_files();
+        let bundle = ProfileLibraryBundle::new(files);
+        let out_json = bundle.encode_json().map_err(|e| e.to_string())?;
+        (
+            "openstation-profiles.json".to_string(),
+            "OpenStation Profile Bundle",
+            "json",
+            out_json,
+        )
+    };
+
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        windows_save_file_dialog(&default_name, filter_label, ext)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(dest) = chosen {
+        fs::write(&dest, json).map_err(|e| e.to_string())?;
+        Ok(Some(dest.to_string_lossy().into_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn import_library_json(json_text: String) -> Result<ImportBundleResultDto, String> {
+    let incoming: Vec<ProfileFile> = if let Ok(bundle) = ProfileLibraryBundle::decode_json(&json_text) {
+        bundle.profiles
+    } else {
+        vec![ProfileFile::decode_json(&json_text).map_err(|e| e.to_string())?]
+    };
+    let mut existing = read_all_library_files();
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for mut pf in incoming {
+        if existing.iter().any(|e| e.payload_equal(&pf)) {
+            skipped += 1;
+            continue;
+        }
+        pf.id = unique_library_id();
+        pf.saved = unix_secs().to_string();
+        let _ = write_profile_file(&pf)?;
+        existing.push(pf);
+        imported += 1;
+    }
+    Ok(ImportBundleResultDto {
+        imported,
+        skipped,
+        library: list_library_entries(),
+    })
 }
 
 #[tauri::command]
@@ -1722,6 +2409,22 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+#[tauri::command]
+fn toggle_maximize_window(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let currently_max = window.is_maximized().unwrap_or(false);
+    let res = if currently_max {
+        window.unmaximize()
+    } else {
+        window.maximize()
+    };
+    // Ensure Windows frameless (WS_POPUP) maximize/restore never leaves the window hidden or unfocused.
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    res.map_err(|e| e.to_string())?;
+    Ok(window.is_maximized().unwrap_or(!currently_max))
+}
+
 pub fn run() {
     let app_state = AppState::new();
     let session_for_exit = app_state.session.clone();
@@ -1842,6 +2545,7 @@ pub fn run() {
             set_third_party,
             set_trigger_haptic_mode,
             rumble_test,
+            test_motors,
             set_ui_stream,
             set_gpa6_raw_stream,
             check_app_update,
@@ -1852,16 +2556,27 @@ pub fn run() {
             create_backup,
             list_backups,
             restore_backup,
+            delete_backup,
+            cleanup_auto_backups,
             save_to_library,
+            save_draft_to_library,
             list_library,
+            preview_library_entry,
+            rename_library_entry,
+            duplicate_library_entry,
+            swap_library_into_slot,
+            swap_onboard_slots,
             apply_from_library,
             delete_from_library,
+            export_library_bundle,
+            import_library_json,
             check_firmware_updates,
             inspect_firmware_wizard,
             get_firmware_progress,
             prepare_firmware_kit,
             run_firmware_operation,
             restart_as_administrator,
+            toggle_maximize_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenStation")

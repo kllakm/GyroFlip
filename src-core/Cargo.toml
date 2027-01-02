@@ -1,6 +1,6 @@
 [package]
 name = "openstation-core"
-version = "0.1.0"
+version = "0.1.5"
 edition = "2021"
 description = "Windows HID transport, protocol codec, and CLI for Flydigi Vader 5 Pro (OpenStation)"
 

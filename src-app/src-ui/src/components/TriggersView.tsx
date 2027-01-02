@@ -5,16 +5,21 @@ import vaderFront from '../assets/vader5pro-front.png';
 import {
   ALL_REMAPPABLE,
   type ControllerKey,
+  type DeviceCapabilities,
   type InputState,
   KEY_LABELS,
   type ProfileDto,
   type TriggerGear,
+  type TriggerHapticModes,
   type TriggerTravel,
 } from '../types';
 
 interface Props {
   profile: ProfileDto;
   liveInput: InputState | null;
+  capabilities: DeviceCapabilities;
+  triggerHaptics?: TriggerHapticModes | null;
+  onToggleTriggerHaptic?: (side: 'left' | 'right', enabled: boolean) => Promise<void> | void;
   onChange: (next: ProfileDto) => void;
 }
 
@@ -179,7 +184,14 @@ function findToggleTurboSource(profile: ProfileDto, trigger: 'lt' | 'rt'): Contr
   return null;
 }
 
-export const TriggersView: React.FC<Props> = ({ profile, liveInput, onChange }) => {
+export const TriggersView: React.FC<Props> = ({
+  profile,
+  liveInput,
+  capabilities,
+  triggerHaptics,
+  onToggleTriggerHaptic,
+  onChange,
+}) => {
   const [target, setTarget] = useState<TriggerSelection>('left');
   const [pulsing, setPulsing] = useState<{ left: boolean; right: boolean }>({
     left: false,
@@ -293,18 +305,26 @@ export const TriggersView: React.FC<Props> = ({ profile, liveInput, onChange }) 
     }
   };
 
+  const isGpa6 = capabilities.dialect === 'gpa6';
+  const ltWaveOn = (triggerHaptics?.leftMode ?? 0) === 2;
+  const rtWaveOn = (triggerHaptics?.rightMode ?? 0) === 2;
+  const triggerVibOn = isGpa6
+    ? target === 'left'
+      ? ltWaveOn
+      : target === 'right'
+        ? rtWaveOn
+        : ltWaveOn || rtWaveOn
+    : tv.enabled;
+
   const testRumble = async () => {
-    const l = target === 'right' ? 0 : 190;
-    const r = target === 'left' ? 0 : 190;
+    if (pulsing.left || pulsing.right) return;
+    const l = target === 'right' ? 0 : 210;
+    const r = target === 'left' ? 0 : 210;
     setPulsing({ left: l > 0, right: r > 0 });
     try {
-      await api.rumbleTest(0, 0, l, r);
-      window.setTimeout(() => {
-        api.rumbleTest(0, 0, 0, 0).catch(() => {});
-        setPulsing({ left: false, right: false });
-      }, 360);
-    } catch {
-      window.setTimeout(() => setPulsing({ left: false, right: false }), 360);
+      await api.testMotors(0, 0, l, r, 350);
+    } finally {
+      setPulsing({ left: false, right: false });
     }
   };
 
@@ -374,8 +394,8 @@ export const TriggersView: React.FC<Props> = ({ profile, liveInput, onChange }) 
           <div
             className="relative select-none"
             style={{
-              width: 'min(94cqw, calc(94cqh * 1.6))',
-              height: 'min(94cqh, calc(94cqw / 1.6))',
+              width: 'min(94cqw, calc(94cqh * 1.6), 900px)',
+              height: 'min(94cqh, calc(94cqw / 1.6), 562.5px)',
             }}
           >
             <img
@@ -601,28 +621,47 @@ export const TriggersView: React.FC<Props> = ({ profile, liveInput, onChange }) 
 
         <div className="flex flex-col gap-3 rounded-xl border border-white/8 bg-white/3 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-zinc-200">Trigger Vibration</span>
+            <div>
+              <span className="text-xs font-semibold text-zinc-200">Trigger Vibration</span>
+              {isGpa6 && (
+                <div className="text-[10px] text-zinc-400">
+                  Follow Rumble (Wave) · {triggerVibOn ? 'Active' : 'Off'}
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <button
+                disabled={pulsing.left || pulsing.right}
                 onClick={testRumble}
-                className="os-btn-ghost flex items-center gap-1 rounded-md px-2 py-1 text-[11px]"
+                className="os-btn-ghost flex items-center gap-1 rounded-md px-2 py-1 text-[11px] disabled:opacity-55"
+                title="Test only the selected trigger motor(s)"
               >
-                <Vibrate className="h-3 w-3" /> Test
+                <Vibrate className="h-3 w-3" />{' '}
+                {pulsing.left || pulsing.right ? 'Testing…' : 'Test'}
               </button>
               <button
-                onClick={() =>
+                onClick={async () => {
+                  const nextOn = !triggerVibOn;
+                  if (isGpa6 && onToggleTriggerHaptic) {
+                    if (target === 'both') {
+                      await onToggleTriggerHaptic('left', nextOn);
+                      await onToggleTriggerHaptic('right', nextOn);
+                    } else {
+                      await onToggleTriggerHaptic(target, nextOn);
+                    }
+                  }
                   onChange({
                     ...profile,
-                    triggerVibration: { ...tv, enabled: !tv.enabled },
-                  })
-                }
+                    triggerVibration: { ...tv, enabled: nextOn },
+                  });
+                }}
                 className={`h-5 w-10 rounded-full p-0.5 transition ${
-                  tv.enabled ? 'bg-[#1E90FF]' : 'bg-white/15'
+                  triggerVibOn ? 'bg-[#1E90FF]' : 'bg-white/15'
                 }`}
               >
                 <div
                   className={`h-4 w-4 rounded-full bg-white transition-transform ${
-                    tv.enabled ? 'translate-x-5' : 'translate-x-0'
+                    triggerVibOn ? 'translate-x-5' : 'translate-x-0'
                   }`}
                 />
               </button>
@@ -631,16 +670,21 @@ export const TriggersView: React.FC<Props> = ({ profile, liveInput, onChange }) 
 
           <div
             className={`grid grid-cols-2 gap-x-3 gap-y-2 ${
-              tv.enabled ? '' : 'opacity-45 pointer-events-none'
+              triggerVibOn ? '' : 'opacity-45 pointer-events-none'
             }`}
           >
             {(
-              [
-                ['Min', 'minimum'],
-                ['Max', 'maximum'],
-                ['Filter', 'filter'],
-                ['Gain', 'scale'],
-              ] as const
+              isGpa6
+                ? ([
+                    ['Min', 'minimum'],
+                    ['Max', 'maximum'],
+                  ] as const)
+                : ([
+                    ['Min', 'minimum'],
+                    ['Max', 'maximum'],
+                    ['Filter', 'filter'],
+                    ['Gain', 'scale'],
+                  ] as const)
             ).map(([label, field]) => (
               <div key={field} className="flex flex-col gap-0.5">
                 <div className="flex justify-between text-[11px] text-zinc-400">

@@ -1,32 +1,60 @@
-import React, { useState } from 'react';
-import { Keyboard, Mouse, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, Keyboard, Layers, Mouse, Plus, RotateCcw, Sparkles, Trash2, Zap } from 'lucide-react';
 import vaderFront from '../assets/vader5pro-front.png';
 import vaderMapping from '../assets/vader5pro-mapping.png';
 import { BTN_OVERLAYS, REMAP_ICONS } from '../assets/btn-overlays/manifest';
 import {
+  ALL_REMAPPABLE,
   type ButtonBinding,
   type ControllerKey,
+  type DeviceCapabilities,
   type HostAction,
   KEY_LABELS,
   type MouseBtn,
   type ProfileDto,
   REMAP_TARGETS,
   type ScrollDir,
+  type ShiftMode,
   WINDOWS_VK_KEYS,
 } from '../types';
 
 interface Props {
   profile: ProfileDto;
+  capabilities: DeviceCapabilities;
   onChange: (next: ProfileDto) => void;
   onJumpToMacros: (trigger: ControllerKey) => void;
 }
 
-function bindingSummary(key: ControllerKey, b: ButtonBinding | undefined, host?: HostAction): string {
-  if (!b) return KEY_LABELS[key];
+const LAYER_ACCENTS = [
+  { name: 'Base', hex: '#1E90FF', glow: 'rgba(30,144,255,0.6)', soft: 'rgba(30,144,255,0.16)', text: '#7FC4FF' },
+  { name: 'Shift 1', hex: '#8B5CF6', glow: 'rgba(139,92,246,0.6)', soft: 'rgba(139,92,246,0.18)', text: '#C4B5FD' },
+  { name: 'Shift 2', hex: '#F59E0B', glow: 'rgba(245,158,11,0.6)', soft: 'rgba(245,158,11,0.16)', text: '#FCD34D' },
+  { name: 'Shift 3', hex: '#10B981', glow: 'rgba(16,185,129,0.6)', soft: 'rgba(16,185,129,0.16)', text: '#6EE7B7' },
+];
+
+function emptyLayerBindings(): Record<ControllerKey, ButtonBinding> {
+  const out = {} as Record<ControllerKey, ButtonBinding>;
+  for (const k of ALL_REMAPPABLE) {
+    out[k] = { action: { kind: 'standard' }, turbo: null };
+  }
+  return out;
+}
+
+function bindingSummary(
+  key: ControllerKey,
+  b: ButtonBinding | undefined,
+  host?: HostAction,
+  isShiftLayer = false
+): string {
+  if (!b || (b.action.kind === 'standard' && b.turbo === null)) {
+    return isShiftLayer ? 'Inherit (Base)' : KEY_LABELS[key];
+  }
   let base = KEY_LABELS[key];
   if (b.action.kind === 'remap') base = KEY_LABELS[b.action.value];
   else if (b.action.kind === 'macro') base = 'Macro';
-  else if (b.action.kind === 'keyboardMouse') {
+  else if (b.action.kind === 'shiftLayer') {
+    base = `${b.action.value.mode === 'toggle' ? 'Toggle' : 'Hold'} S${b.action.value.layer}`;
+  } else if (b.action.kind === 'keyboardMouse') {
     if (!host) base = 'PC KM';
     else if (host.kind === 'key') base = host.label;
     else if (host.kind === 'mouseButton') base = `M:${host.button}`;
@@ -40,32 +68,113 @@ function isCustom(b: ButtonBinding | undefined): boolean {
   return b.action.kind !== 'standard' || b.turbo !== null;
 }
 
-export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros }) => {
+export const ButtonsView: React.FC<Props> = ({
+  profile,
+  capabilities,
+  onChange,
+  onJumpToMacros,
+}) => {
   const [selected, setSelected] = useState<ControllerKey>('m1');
   const [hovered, setHovered] = useState<ControllerKey | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
+  const [activeLayer, setActiveLayer] = useState<number>(0);
 
-  const binding: ButtonBinding = profile.bindings[selected] ?? {
+  const shiftLayers = profile.shiftLayers ?? [];
+  const supportsLayers = capabilities.supportsLayers;
+  const isShift = activeLayer > 0;
+  const accent = LAYER_ACCENTS[activeLayer] ?? LAYER_ACCENTS[0];
+
+  useEffect(() => {
+    if (!supportsLayers || activeLayer > shiftLayers.length) {
+      setActiveLayer(0);
+    }
+  }, [profile.index, supportsLayers, activeLayer, shiftLayers.length]);
+
+  const currentBindings: Record<ControllerKey, ButtonBinding> =
+    activeLayer === 0
+      ? profile.bindings
+      : shiftLayers[activeLayer - 1] ?? emptyLayerBindings();
+
+  const binding: ButtonBinding = currentBindings[selected] ?? {
     action: { kind: 'standard' },
     turbo: null,
   };
-  const hostAction = profile.hostMappings.buttons[selected];
-  const linkedMacro = profile.macros.find((m) => m.trigger === selected);
+  const hostAction = activeLayer === 0 ? profile.hostMappings.buttons[selected] : undefined;
+  const linkedMacro = activeLayer === 0 ? profile.macros.find((m) => m.trigger === selected) : undefined;
+
+  // Find Base button(s) triggering the currently viewed Shift Layer
+  const layerTriggers = isShift
+    ? (Object.entries(profile.bindings) as [ControllerKey, ButtonBinding][]).filter(
+        ([, b]) => b?.action.kind === 'shiftLayer' && b.action.value.layer === activeLayer
+      )
+    : [];
+
+  const ensureLayerCount = (minShiftCount: number): Record<ControllerKey, ButtonBinding>[] => {
+    const next = [...shiftLayers];
+    while (next.length < Math.min(3, minShiftCount)) {
+      next.push(emptyLayerBindings());
+    }
+    return next;
+  };
 
   const updateBinding = (nextBinding: ButtonBinding, nextHost?: HostAction | null) => {
-    const nextButtons = { ...profile.hostMappings.buttons };
-    if (nextHost === null) {
-      delete nextButtons[selected];
-    } else if (nextHost !== undefined) {
-      nextButtons[selected] = nextHost;
-    } else if (nextBinding.action.kind !== 'keyboardMouse') {
-      delete nextButtons[selected];
+    if (activeLayer === 0) {
+      const nextButtons = { ...profile.hostMappings.buttons };
+      if (nextHost === null) {
+        delete nextButtons[selected];
+      } else if (nextHost !== undefined) {
+        nextButtons[selected] = nextHost;
+      } else if (nextBinding.action.kind !== 'keyboardMouse') {
+        delete nextButtons[selected];
+      }
+      const nextShiftLayers =
+        nextBinding.action.kind === 'shiftLayer'
+          ? ensureLayerCount(nextBinding.action.value.layer)
+          : profile.shiftLayers;
+      onChange({
+        ...profile,
+        bindings: { ...profile.bindings, [selected]: nextBinding },
+        shiftLayers: nextShiftLayers,
+        hostMappings: { ...profile.hostMappings, buttons: nextButtons },
+      });
+    } else {
+      const nextLayers = ensureLayerCount(activeLayer);
+      nextLayers[activeLayer - 1] = {
+        ...nextLayers[activeLayer - 1],
+        [selected]: nextBinding,
+      };
+      onChange({ ...profile, shiftLayers: nextLayers });
     }
-    onChange({
-      ...profile,
-      bindings: { ...profile.bindings, [selected]: nextBinding },
-      hostMappings: { ...profile.hostMappings, buttons: nextButtons },
-    });
+  };
+
+  const addShiftLayer = () => {
+    if (shiftLayers.length >= 3) return;
+    const nextLayers = ensureLayerCount(shiftLayers.length + 1);
+    onChange({ ...profile, shiftLayers: nextLayers });
+    setActiveLayer(nextLayers.length);
+  };
+
+  const removeShiftLayer = (layerIdx: number) => {
+    // Remove layer entry & shift any higher layer references down by 1
+    const nextLayers = shiftLayers.filter((_, i) => i !== layerIdx - 1);
+    const nextBase: Record<ControllerKey, ButtonBinding> = { ...profile.bindings };
+    for (const [k, b] of Object.entries(nextBase) as [ControllerKey, ButtonBinding][]) {
+      if (b?.action.kind === 'shiftLayer') {
+        if (b.action.value.layer === layerIdx) {
+          nextBase[k] = { action: { kind: 'standard' }, turbo: null };
+        } else if (b.action.value.layer > layerIdx) {
+          nextBase[k] = {
+            action: {
+              kind: 'shiftLayer',
+              value: { layer: b.action.value.layer - 1, mode: b.action.value.mode },
+            },
+            turbo: null,
+          };
+        }
+      }
+    }
+    onChange({ ...profile, bindings: nextBase, shiftLayers: nextLayers });
+    setActiveLayer(0);
   };
 
   const handleKeyCapture = (e: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -83,16 +192,22 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
   return (
     <div className="flex h-full gap-4 overflow-hidden">
       {/* Left: Single-View Layered Controller Diagram */}
-      <div className="os-card flex flex-1 flex-col items-center justify-between rounded-2xl p-4 overflow-hidden">
-        <div className="flex w-full min-h-[42px] items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Button Mapping</h2>
-            <p className="text-xs text-zinc-400">Click a button on the controller diagram to configure it</p>
+      <div className="os-card relative flex flex-1 flex-col items-center justify-between rounded-2xl p-4 overflow-hidden">
+        <div className="flex w-full min-h-[42px] items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <div>
+              <h2 className="text-base font-semibold text-white">Button Mapping</h2>
+              <p className="text-xs text-zinc-400">
+                {isShift
+                  ? `Editing ${accent.name} — unmodified buttons inherit Base`
+                  : 'Click a button on the controller diagram to configure it'}
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {(['select', 'start'] as ControllerKey[]).map((k) => {
               const active = selected === k;
-              const custom = isCustom(profile.bindings[k]);
+              const custom = isCustom(currentBindings[k]);
               return (
                 <button
                   key={k}
@@ -100,12 +215,19 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                     setSelected(k);
                     setCapturingKey(false);
                   }}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  style={
                     active
-                      ? 'bg-[#1E90FF] text-white shadow-[0_0_12px_rgba(30,144,255,0.55)]'
+                      ? { backgroundColor: accent.hex, boxShadow: `0 0 12px ${accent.glow}` }
                       : custom
-                        ? 'border border-[#1E90FF]/50 bg-[#1E90FF]/15 text-[#7FC4FF]'
-                        : 'os-btn-ghost'
+                        ? {
+                            borderColor: `${accent.hex}80`,
+                            backgroundColor: accent.soft,
+                            color: accent.text,
+                          }
+                        : undefined
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    active ? 'text-white' : custom ? 'border' : 'os-btn-ghost'
                   }`}
                 >
                   {KEY_LABELS[k]}
@@ -115,6 +237,90 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
           </div>
         </div>
 
+        {/* 7.2.x Onboard Shift Layer Pill Bar (floating overlay so controller stays locked with other tabs) */}
+        {supportsLayers && (
+          <div className="absolute inset-x-4 top-[62px] z-20 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#14171C]/90 px-2.5 py-1.5 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.35)]">
+            <div className="flex items-center gap-1.5">
+              <Layers className="mr-1 h-3.5 w-3.5 text-zinc-400" />
+              {[0, ...shiftLayers.map((_, i) => i + 1)].map((lIdx) => {
+                const lAcc = LAYER_ACCENTS[lIdx] ?? LAYER_ACCENTS[0];
+                const isAct = activeLayer === lIdx;
+                return (
+                  <button
+                    key={lIdx}
+                    onClick={() => {
+                      setActiveLayer(lIdx);
+                      setCapturingKey(false);
+                    }}
+                    style={
+                      isAct
+                        ? {
+                            backgroundColor: lAcc.hex,
+                            boxShadow: `0 0 10px ${lAcc.glow}`,
+                          }
+                        : undefined
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                      isAct ? 'text-white' : 'text-zinc-400 hover:bg-white/8 hover:text-zinc-200'
+                    }`}
+                  >
+                    {lAcc.name}
+                  </button>
+                );
+              })}
+              {shiftLayers.length < 3 && (
+                <button
+                  onClick={addShiftLayer}
+                  title="Add onboard shift layer (up to 3)"
+                  className="flex h-6 w-6 items-center justify-center rounded-md border border-dashed border-white/20 text-zinc-400 transition hover:border-white/40 hover:text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {isShift ? (
+              <div className="flex items-center gap-2">
+                {layerTriggers.length > 0 ? (
+                  <span
+                    className="rounded-md px-2 py-0.5 text-[10px] font-medium"
+                    style={{ backgroundColor: accent.soft, color: accent.text }}
+                  >
+                    {layerTriggers
+                      .map(
+                        ([k, b]) =>
+                          `${
+                            b.action.kind === 'shiftLayer' && b.action.value.mode === 'toggle'
+                              ? 'Toggle'
+                              : 'Hold'
+                          } ${KEY_LABELS[k]} → ${accent.name}`
+                      )
+                      .join(', ')}
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => setActiveLayer(0)}
+                    className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/25"
+                  >
+                    No Base trigger — assign on Base
+                  </button>
+                )}
+                <button
+                  onClick={() => removeShiftLayer(activeLayer)}
+                  title={`Remove ${accent.name}`}
+                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                >
+                  <Trash2 className="h-3 w-3" /> Remove
+                </button>
+              </div>
+            ) : (
+              <span className="text-[10px] text-zinc-500">
+                Up to 3 onboard shift layers (7.2.x)
+              </span>
+            )}
+          </div>
+        )}
+
         <div
           className="relative flex w-full flex-1 items-center justify-center min-h-0 p-4 xl:p-7"
           style={{ containerType: 'size' }}
@@ -122,8 +328,8 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
           <div
             className="relative select-none"
             style={{
-              width: 'min(94cqw, calc(94cqh * 1.6))',
-              height: 'min(94cqh, calc(94cqw / 1.6))',
+              width: 'min(94cqw, calc(94cqh * 1.6), 900px)',
+              height: 'min(94cqh, calc(94cqw / 1.6), 562.5px)',
             }}
           >
             <img
@@ -142,13 +348,22 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
             {BTN_OVERLAYS.map((ov) => {
               const isSelected = selected === ov.key;
               const isHovered = hovered === ov.key;
-              const custom = isCustom(profile.bindings[ov.key]);
+              const custom = isCustom(currentBindings[ov.key]);
               const summary = bindingSummary(
                 ov.key,
-                profile.bindings[ov.key],
-                profile.hostMappings.buttons[ov.key]
+                currentBindings[ov.key],
+                activeLayer === 0 ? profile.hostMappings.buttons[ov.key] : undefined,
+                isShift
               );
               const overlayOpacity = isSelected ? 1 : isHovered ? 0.65 : custom ? 0.35 : 0;
+              const hueShift =
+                activeLayer === 1
+                  ? 'hue-rotate(50deg) saturate(1.25)'
+                  : activeLayer === 2
+                    ? 'hue-rotate(175deg) saturate(1.3)'
+                    : activeLayer === 3
+                      ? 'hue-rotate(-55deg) saturate(1.2)'
+                      : '';
               return (
                 <button
                   key={ov.key}
@@ -176,14 +391,20 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                     style={{
                       opacity: overlayOpacity,
                       filter: isSelected
-                        ? 'drop-shadow(0 0 10px rgba(30, 144, 255, 0.9))'
+                        ? `${hueShift} drop-shadow(0 0 10px ${accent.glow})`.trim()
                         : isHovered
-                          ? 'drop-shadow(0 0 6px rgba(30, 144, 255, 0.55))'
-                          : 'none',
+                          ? `${hueShift} drop-shadow(0 0 6px ${accent.glow})`.trim()
+                          : hueShift || 'none',
                     }}
                   />
                   {custom && (
-                    <span className="pointer-events-none absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[#121417] bg-[#1E90FF] shadow-[0_0_8px_rgba(30,144,255,0.9)]" />
+                    <span
+                      className="pointer-events-none absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[#121417]"
+                      style={{
+                        backgroundColor: accent.hex,
+                        boxShadow: `0 0 8px ${accent.glow}`,
+                      }}
+                    />
                   )}
                 </button>
               );
@@ -194,15 +415,22 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
         <div className="flex h-5 w-full items-center justify-between text-[11px] text-zinc-400">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#1E90FF]" /> Selected
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: accent.hex }} />{' '}
+              Selected ({accent.name})
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#1E90FF] shadow-[0_0_6px_rgba(30,144,255,0.8)]" /> Modified
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: accent.hex, boxShadow: `0 0 6px ${accent.glow}` }}
+              />{' '}
+              {isShift ? 'Overridden' : 'Modified'}
             </span>
           </div>
           <span>
             {KEY_LABELS[selected]} →{' '}
-            <strong className="text-[#69B7FF]">{bindingSummary(selected, binding, hostAction)}</strong>
+            <strong style={{ color: accent.text }}>
+              {bindingSummary(selected, binding, hostAction, isShift)}
+            </strong>
           </span>
         </div>
       </div>
@@ -211,15 +439,25 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
       <div className="os-card flex w-[360px] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-4">
         <div className="flex items-center justify-between border-b border-white/8 pb-3">
           <div>
-            <div className="text-[11px] uppercase tracking-wider text-zinc-400">Selected Button</div>
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-zinc-400">
+              <span>Selected Button</span>
+              {supportsLayers && (
+                <span
+                  className="rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                  style={{ backgroundColor: accent.soft, color: accent.text }}
+                >
+                  {accent.name}
+                </span>
+              )}
+            </div>
             <div className="text-xl font-bold text-white">{KEY_LABELS[selected]}</div>
           </div>
           <button
             onClick={() => updateBinding({ action: { kind: 'standard' }, turbo: null }, null)}
             className="os-btn-ghost flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"
-            title="Reset button to standard"
+            title={isShift ? 'Reset to inherit Base layer' : 'Reset button to standard'}
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Reset
+            <RotateCcw className="h-3.5 w-3.5" /> {isShift ? 'Inherit' : 'Reset'}
           </button>
         </div>
 
@@ -227,13 +465,20 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
         <div className="flex flex-col gap-2">
           <div className="text-xs font-medium text-zinc-300">Action Type</div>
           <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                { id: 'standard', label: 'Standard' },
-                { id: 'remap', label: 'Remap' },
-                { id: 'macro', label: 'Macro' },
-                { id: 'keyboardMouse', label: 'PC Key / Mouse' },
-              ] as const
+            {(isShift
+              ? ([
+                  { id: 'standard', label: 'Inherit (Base)' },
+                  { id: 'remap', label: 'Remap' },
+                ] as const)
+              : ([
+                  { id: 'standard', label: 'Standard' },
+                  { id: 'remap', label: 'Remap' },
+                  { id: 'macro', label: 'Macro' },
+                  { id: 'keyboardMouse', label: 'PC Key / Mouse' },
+                  ...(supportsLayers
+                    ? ([{ id: 'shiftLayer', label: 'Shift Layer' }] as const)
+                    : []),
+                ] as const)
             ).map((opt) => {
               const active = binding.action.kind === opt.id;
               return (
@@ -249,6 +494,12 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                       );
                     } else if (opt.id === 'macro') {
                       updateBinding({ action: { kind: 'macro' }, turbo: null }, null);
+                    } else if (opt.id === 'shiftLayer') {
+                      const target = Math.max(1, Math.min(3, shiftLayers.length || 1));
+                      updateBinding(
+                        { action: { kind: 'shiftLayer', value: { layer: target, mode: 'hold' } }, turbo: null },
+                        null
+                      );
                     } else {
                       updateBinding(
                         { action: { kind: 'keyboardMouse' }, turbo: null },
@@ -256,18 +507,114 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                       );
                     }
                   }}
-                  className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                  style={
                     active
-                      ? 'bg-[#1E90FF] text-white shadow-[0_0_12px_rgba(30,144,255,0.4)]'
-                      : 'os-btn-ghost'
-                  }`}
+                      ? { backgroundColor: accent.hex, boxShadow: `0 0 12px ${accent.glow}` }
+                      : undefined
+                  }
+                  className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                    active ? 'text-white' : 'os-btn-ghost'
+                  } ${opt.id === 'shiftLayer' ? 'col-span-2 flex items-center justify-center gap-1.5' : ''}`}
                 >
+                  {opt.id === 'shiftLayer' && <Layers className="h-3.5 w-3.5" />}
                   {opt.label}
                 </button>
               );
             })}
           </div>
         </div>
+
+        {/* Shift Layer Config (Base layer only) */}
+        {!isShift && binding.action.kind === 'shiftLayer' && (() => {
+          const shiftCfg = binding.action.value;
+          const targetAcc = LAYER_ACCENTS[shiftCfg.layer] ?? LAYER_ACCENTS[1];
+          return (
+            <div
+              className="flex flex-col gap-3 rounded-xl border p-3"
+              style={{ borderColor: `${targetAcc.hex}45`, backgroundColor: targetAcc.soft }}
+            >
+              <div className="flex flex-col gap-1.5">
+                <div className="text-[11px] font-medium text-zinc-300">Target Layer</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[1, 2, 3].map((lNum) => {
+                    const active = shiftCfg.layer === lNum;
+                    const lAcc = LAYER_ACCENTS[lNum];
+                    return (
+                      <button
+                        key={lNum}
+                        onClick={() =>
+                          updateBinding(
+                            {
+                              action: {
+                                kind: 'shiftLayer',
+                                value: { layer: lNum, mode: shiftCfg.mode },
+                              },
+                              turbo: null,
+                            },
+                            null
+                          )
+                        }
+                        style={
+                          active
+                            ? { backgroundColor: lAcc.hex, boxShadow: `0 0 10px ${lAcc.glow}` }
+                            : undefined
+                        }
+                        className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                          active ? 'text-white' : 'os-btn-ghost'
+                        }`}
+                      >
+                        Shift {lNum}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="text-[11px] font-medium text-zinc-300">Activation Mode</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['hold', 'Hold to Shift'],
+                      ['toggle', 'Toggle Layer'],
+                    ] as [ShiftMode, string][]
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      onClick={() =>
+                        updateBinding(
+                          {
+                            action: {
+                              kind: 'shiftLayer',
+                              value: { layer: shiftCfg.layer, mode: m },
+                            },
+                            turbo: null,
+                          },
+                          null
+                        )
+                      }
+                      style={
+                        shiftCfg.mode === m ? { backgroundColor: targetAcc.hex } : undefined
+                      }
+                      className={`rounded-lg py-1.5 text-[11px] font-medium transition ${
+                        shiftCfg.mode === m ? 'text-white' : 'os-btn-ghost'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={() => setActiveLayer(shiftCfg.layer)}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-black/25 py-2 text-xs font-semibold text-white transition hover:bg-black/40"
+              >
+                Edit Shift {shiftCfg.layer} <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Remap Targets */}
         {binding.action.kind === 'remap' && (
@@ -288,10 +635,19 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                         turbo: binding.turbo,
                       })
                     }
+                    style={
+                      active
+                        ? {
+                            borderColor: accent.hex,
+                            backgroundColor: accent.soft,
+                            boxShadow: `0 0 14px ${accent.glow}`,
+                          }
+                        : undefined
+                    }
                     className={`flex h-11 items-center justify-center rounded-xl transition ${
                       active
-                        ? 'border border-[#1E90FF] bg-[#1E90FF]/20 shadow-[0_0_14px_rgba(30,144,255,0.45)]'
-                        : 'border border-white/8 bg-white/4 hover:border-[#1E90FF]/45 hover:bg-white/8'
+                        ? 'border'
+                        : 'border border-white/8 bg-white/4 hover:border-white/25 hover:bg-white/8'
                     }`}
                   >
                     {icon ? (
@@ -302,26 +658,30 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                         className="h-7 w-auto max-w-[44px] object-contain"
                         style={
                           active
-                            ? { filter: 'drop-shadow(0 0 6px rgba(30, 144, 255, 0.75))' }
+                            ? { filter: `drop-shadow(0 0 6px ${accent.glow})` }
                             : undefined
                         }
                       />
                     ) : target === 'select' ? (
                       <span
-                        className={`flex h-7 w-7 items-center justify-center rounded-full ${
-                          active ? 'bg-[#1E90FF] text-white' : 'bg-[#2C323B] text-zinc-100'
-                        }`}
+                        className="flex h-7 w-7 items-center justify-center rounded-full"
+                        style={{
+                          backgroundColor: active ? accent.hex : '#2C323B',
+                          color: active ? '#fff' : '#f4f4f5',
+                        }}
                       >
                         <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
                           <rect x="4" y="4" width="10" height="10" rx="1.5" />
-                          <rect x="10" y="10" width="10" height="10" rx="1.5" fill={active ? '#1E90FF' : '#2C323B'} />
+                          <rect x="10" y="10" width="10" height="10" rx="1.5" fill={active ? accent.hex : '#2C323B'} />
                         </svg>
                       </span>
                     ) : (
                       <span
-                        className={`flex h-7 w-7 items-center justify-center rounded-full ${
-                          active ? 'bg-[#1E90FF] text-white' : 'bg-[#2C323B] text-zinc-100'
-                        }`}
+                        className="flex h-7 w-7 items-center justify-center rounded-full"
+                        style={{
+                          backgroundColor: active ? accent.hex : '#2C323B',
+                          color: active ? '#fff' : '#f4f4f5',
+                        }}
                       >
                         <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                           <line x1="5" y1="7" x2="19" y2="7" />
@@ -338,7 +698,7 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
         )}
 
         {/* Macro Info */}
-        {binding.action.kind === 'macro' && (
+        {!isShift && binding.action.kind === 'macro' && (
           <div
             className={`rounded-xl border p-3 flex flex-col gap-2.5 ${
               linkedMacro
@@ -375,7 +735,7 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
         )}
 
         {/* PC Keyboard / Mouse (Windows SendInput) */}
-        {binding.action.kind === 'keyboardMouse' && (
+        {!isShift && binding.action.kind === 'keyboardMouse' && (
           <div className="flex flex-col gap-3 rounded-xl border border-[#1E90FF]/25 bg-[#1E90FF]/6 p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7FC4FF]">
               <Keyboard className="h-3.5 w-3.5" /> Windows Host Action (SendInput)
@@ -491,8 +851,9 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                     turbo: binding.turbo ? null : { frequency: 12, mode: 'whileHeld' },
                   })
                 }
+                style={binding.turbo ? { backgroundColor: accent.hex } : undefined}
                 className={`h-5 w-10 rounded-full p-0.5 transition ${
-                  binding.turbo ? 'bg-[#1E90FF]' : 'bg-white/15'
+                  binding.turbo ? '' : 'bg-white/15'
                 }`}
               >
                 <div
@@ -533,8 +894,9 @@ export const ButtonsView: React.FC<Props> = ({ profile, onChange, onJumpToMacros
                           turbo: { ...binding.turbo!, mode },
                         })
                       }
+                      style={binding.turbo?.mode === mode ? { backgroundColor: accent.hex } : undefined}
                       className={`rounded-lg py-1.5 text-[11px] font-medium ${
-                        binding.turbo?.mode === mode ? 'bg-[#1E90FF] text-white' : 'os-btn-ghost'
+                        binding.turbo?.mode === mode ? 'text-white' : 'os-btn-ghost'
                       }`}
                     >
                       {mode === 'whileHeld' ? 'While held' : 'Toggle'}

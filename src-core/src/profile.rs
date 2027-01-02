@@ -41,6 +41,13 @@ impl SwitchFaceButtons {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShiftMode {
+    Hold,
+    Toggle,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum ButtonAction {
@@ -48,6 +55,7 @@ pub enum ButtonAction {
     Remap(ControllerKey),
     Macro,
     KeyboardMouse,
+    ShiftLayer { layer: u8, mode: ShiftMode },
     Unknown(u8),
 }
 
@@ -147,6 +155,7 @@ impl ButtonBinding {
             ButtonAction::Remap(key) => key.as_u8(),
             ButtonAction::Macro => return (KeySentinel::MACRO, 0, 0),
             ButtonAction::KeyboardMouse => return (KeySentinel::KEYBOARD_MOUSE, 0, 0),
+            ButtonAction::ShiftLayer { .. } => KeySentinel::IDENTITY,
             ButtonAction::Unknown(raw) => raw,
         };
         match self.turbo {
@@ -170,6 +179,10 @@ impl ButtonBinding {
             ButtonAction::Remap(k) => k.name().to_string(),
             ButtonAction::Macro => "Macro".to_string(),
             ButtonAction::KeyboardMouse => "Keyboard/mouse (Windows only)".to_string(),
+            ButtonAction::ShiftLayer { layer, mode } => match mode {
+                ShiftMode::Hold => format!("Hold Shift {layer}"),
+                ShiftMode::Toggle => format!("Toggle Shift {layer}"),
+            },
             ButtonAction::Unknown(raw) => format!("Unknown (0x{raw:02X})"),
         };
         if let Some(t) = self.turbo {
@@ -727,7 +740,7 @@ impl MappingProfile {
                 }
                 ButtonAction::Standard => key,
                 ButtonAction::Remap(k) => k,
-                ButtonAction::Macro | ButtonAction::Unknown(_) => continue,
+                ButtonAction::Macro | ButtonAction::ShiftLayer { .. } | ButtonAction::Unknown(_) => continue,
             };
             if face_buttons == SwitchFaceButtons::Positions {
                 if let Some(swapped) = Self::nintendo_position(target) {

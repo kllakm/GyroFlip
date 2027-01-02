@@ -12,8 +12,9 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
-    RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE,
-    REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    KEY_READ, KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_VALUE_TYPE,
 };
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -35,6 +36,10 @@ pub struct SetupCheckInfo {
     pub install_dir: String,
     pub version: String,
     pub has_embedded_payload: bool,
+    pub installed_version: Option<String>,
+    pub is_existing_install: bool,
+    pub autostart_enabled: bool,
+    pub desktop_shortcut_exists: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,17 +80,81 @@ fn is_uninstall_mode() -> bool {
 
 #[tauri::command]
 fn get_setup_info() -> SetupCheckInfo {
+    let install_dir = default_install_dir();
+    let installed_version = read_reg_sz(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, "DisplayVersion");
+    let is_existing_install =
+        installed_version.is_some() || install_dir.join("OpenStation.exe").exists();
+    let autostart_enabled = read_reg_sz(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE).is_some();
+    let desktop_shortcut_exists = desktop_shortcut_path().exists();
+
     SetupCheckInfo {
         is_uninstall_mode: is_uninstall_mode(),
-        install_dir: default_install_dir().to_string_lossy().into_owned(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         has_embedded_payload: !PAYLOAD_APP.is_empty(),
+        installed_version,
+        is_existing_install,
+        autostart_enabled,
+        desktop_shortcut_exists,
     }
 }
 
 #[tauri::command]
 fn get_progress(state: State<'_, SetupState>) -> SetupProgress {
     state.progress.lock().clone()
+}
+
+fn read_reg_sz(root: HKEY, subkey: &str, name: &str) -> Option<String> {
+    unsafe {
+        let wsubkey = to_wide_null(subkey);
+        let wname = to_wide_null(name);
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(root, PCWSTR(wsubkey.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+            return None;
+        }
+
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut cb_data: u32 = 0;
+        let query_len = RegQueryValueExW(
+            hkey,
+            PCWSTR(wname.as_ptr()),
+            None,
+            Some(&mut val_type),
+            None,
+            Some(&mut cb_data),
+        );
+        if query_len.is_err() || cb_data == 0 || (val_type != REG_SZ && val_type != REG_EXPAND_SZ) {
+            let _ = RegCloseKey(hkey);
+            return None;
+        }
+
+        let mut buf = vec![0u16; (cb_data as usize + 1) / 2];
+        let mut actual_bytes = (buf.len() * 2) as u32;
+        let query_data = RegQueryValueExW(
+            hkey,
+            PCWSTR(wname.as_ptr()),
+            None,
+            Some(&mut val_type),
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut actual_bytes),
+        );
+        let _ = RegCloseKey(hkey);
+        if query_data.is_err() {
+            return None;
+        }
+
+        let u16_len = (actual_bytes as usize / 2).min(buf.len());
+        let slice = &buf[..u16_len];
+        let trimmed_len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        let s = String::from_utf16_lossy(&slice[..trimmed_len])
+            .trim()
+            .to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
 }
 
 fn set_reg_sz(hkey: HKEY, name: &str, value: &str) {
@@ -218,6 +287,8 @@ fn start_install(
         }
 
         let install_dir = default_install_dir();
+        let is_update = install_dir.join("OpenStation.exe").exists()
+            || read_reg_sz(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, "DisplayVersion").is_some();
         update("install", 0.25, "Stopping any running OpenStation instance...");
         let _ = Command::new("taskkill.exe")
             .args(["/IM", "OpenStation.exe"])
@@ -259,7 +330,11 @@ fn start_install(
         p.step = "done".to_string();
         p.progress = 1.0;
         p.finished = true;
-        p.message = "OpenStation installed successfully.".to_string();
+        p.message = if is_update {
+            "OpenStation updated successfully.".to_string()
+        } else {
+            "OpenStation installed successfully.".to_string()
+        };
     });
 }
 

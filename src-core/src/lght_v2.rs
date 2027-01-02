@@ -281,19 +281,39 @@ impl LghtV2Config {
                 vec![vec![c; 10]]
             }
             LGHT_MODE_BREATHING => {
-                let c = self.colors.first().copied().unwrap_or(fallback).hex();
-                vec![vec![c; 10], vec!["#000000".to_string(); 10]]
+                let palette: Vec<String> = if self.colors.is_empty() {
+                    vec![fallback.hex()]
+                } else {
+                    self.colors.iter().take(4).map(|c| c.hex()).collect()
+                };
+                let mut out = Vec::with_capacity(palette.len() * 2);
+                for c in palette {
+                    out.push(vec![c; 10]);
+                    out.push(vec!["#000000".to_string(); 10]);
+                }
+                out
             }
-            LGHT_MODE_GRADIENT => self
-                .colors
-                .iter()
-                .map(|c| vec![c.hex(); 10])
-                .collect(),
-            _ => vec![
-                vec!["#1E90FF".to_string(); 10],
-                vec!["#00D4FF".to_string(); 10],
-                vec!["#7C3AED".to_string(); 10],
-            ],
+            LGHT_MODE_GRADIENT => {
+                if self.colors.is_empty() {
+                    vec![vec![fallback.hex(); 10]]
+                } else {
+                    self.colors.iter().map(|c| vec![c.hex(); 10]).collect()
+                }
+            }
+            _ => {
+                let frames = 10usize;
+                let leds = 10usize;
+                let mut out = Vec::with_capacity(frames);
+                for f in 0..frames {
+                    let mut row = Vec::with_capacity(leds);
+                    for led in 0..leds {
+                        let hue = led as f64 / leds as f64 + f as f64 / frames as f64;
+                        row.push(LedColor::hsv(hue, 1.0, 1.0).hex());
+                    }
+                    out.push(row);
+                }
+                out
+            }
         }
     }
 }
