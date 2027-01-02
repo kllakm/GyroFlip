@@ -149,7 +149,7 @@ export function App() {
           <span className="text-[11px] font-semibold tracking-wider uppercase text-[#7F8691]">
             {info?.isUninstallMode ? 'OpenStation Uninstaller' : 'OpenStation Setup'}
           </span>
-          <span className="text-[10px] text-[#7F8691]/70">v{info?.version ?? '0.1.5'}</span>
+          <span className="text-[10px] text-[#7F8691]/70">v{info?.version ?? '0.1.6'}</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -179,7 +179,7 @@ export function App() {
         >
           <div className="w-full flex items-center justify-between text-[10px] font-medium tracking-wider uppercase text-[#8A94A3]">
             <span>Flydigi</span>
-            <span className="font-mono text-[#7FC4FF]/90">v{info?.version ?? '0.1.5'}</span>
+            <span className="font-mono text-[#7FC4FF]/90">v{info?.version ?? '0.1.6'}</span>
           </div>
 
           <img

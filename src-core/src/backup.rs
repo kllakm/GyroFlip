@@ -201,7 +201,7 @@ impl DeviceBackup {
         Self {
             format: 1,
             created: unix_timestamp_string(),
-            app: "OpenStation 0.1.5".to_string(),
+            app: "OpenStation 0.1.6".to_string(),
             model: info.model_name(),
             device_type: info.device_type,
             firmware: info.firmware.clone(),
@@ -469,7 +469,7 @@ impl ProfileLibraryBundle {
             format: 1,
             kind: "openstation-profile-library".to_string(),
             exported: unix_timestamp_string(),
-            app: "OpenStation 0.1.5".to_string(),
+            app: "OpenStation 0.1.6".to_string(),
             profiles,
         }
     }

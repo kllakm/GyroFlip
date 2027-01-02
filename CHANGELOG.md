@@ -2,6 +2,14 @@
 
 All notable changes to **OpenStation for Vader 5 Pro** are documented in this file.
 
+## [v0.1.6] - 2027-01-02
+
+### Fixed
+- **RGB Lighting Blank Grey Screen Crash:** Fixed an intermittent crash when selecting animated lighting effects (such as **Comet**) where a negative first `requestAnimationFrame` delta produced an out-of-bounds frame index (`frames[-1]`) and unmounted the React UI. Anchored animation timing to the first `requestAnimationFrame` timestamp, clamped/wrapped indices safely, and ignored stale async `previewLighting` responses on rapid clicks.
+- **Global UI Error Boundary:** Added a top-level dark-mode `AppErrorBoundary` so any unexpected UI error displays a clean recovery prompt with a **Reload UI** button instead of a blank grey screen.
+
+---
+
 ## [v0.1.5] - 2027-01-02
 
 ### Added

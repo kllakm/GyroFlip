@@ -73,6 +73,7 @@ export const LightingView: React.FC<Props> = ({ profile, onChange }) => {
 
   const [displayRow, setDisplayRow] = useState<string[]>(() => frames[0] ?? BLACK_ROW);
   const rafRef = useRef<number | null>(null);
+  const reqIdRef = useRef(0);
 
   useEffect(() => {
     if (rafRef.current !== null) {
@@ -96,19 +97,21 @@ export const LightingView: React.FC<Props> = ({ profile, onChange }) => {
       l.effect === 'breathing' || l.effect === 'gradient' ? baseMs * 2.8 : baseMs;
     const isStrobe = l.effect === 'strobe';
     const count = frames.length;
-    const start = performance.now();
+    let start: number | null = null;
 
     const tick = (now: number) => {
-      const elapsed = now - start;
+      if (start === null) start = now;
+      const elapsed = Math.max(0, now - start);
       const pos = (elapsed / msPerFrame) % count;
-      const idx = Math.floor(pos);
+      const rawIdx = Math.floor(pos);
+      const idx = ((rawIdx % count) + count) % count;
+      const rowA = frames[idx] ?? BLACK_ROW;
       if (isStrobe) {
-        setDisplayRow(frames[idx]);
+        setDisplayRow(rowA);
       } else {
         const nextIdx = (idx + 1) % count;
-        const frac = pos - idx;
-        const rowA = frames[idx];
-        const rowB = frames[nextIdx];
+        const frac = Math.max(0, Math.min(1, pos - rawIdx));
+        const rowB = frames[nextIdx] ?? BLACK_ROW;
         const blended = new Array<string>(10);
         for (let i = 0; i < 10; i++) {
           blended[i] = lerpHex(rowA[i], rowB[i], frac);
@@ -128,6 +131,7 @@ export const LightingView: React.FC<Props> = ({ profile, onChange }) => {
   }, [frames, l.effect, l.speedLevel]);
 
   const updateLighting = async (patch: Partial<LightingDto>) => {
+    const reqId = ++reqIdRef.current;
     const next: LightingDto = { ...l, ...patch };
     onChange({ ...profile, lighting: next });
     try {
@@ -138,6 +142,7 @@ export const LightingView: React.FC<Props> = ({ profile, onChange }) => {
         next.speedLevel,
         next.brightness
       );
+      if (reqId !== reqIdRef.current) return;
       onChange({ ...profile, lighting: { ...next, previewFrames } });
     } catch {
       // keep optimistic update

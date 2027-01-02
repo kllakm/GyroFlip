@@ -1929,7 +1929,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openstation"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "openstation-core",
  "parking_lot",
@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "openstation-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "parking_lot",
  "serde",

@@ -419,7 +419,7 @@ export default function App() {
             OPENSTATION
           </span>
           <span className="pointer-events-none text-[11px] text-zinc-400">
-            v0.1.5 · Vader 5 Pro
+            v0.1.6 · Vader 5 Pro
           </span>
           {device?.connected && device.info && (
             <>
