@@ -81,6 +81,9 @@
 
 OpenStation communicates directly with the Vader 5 Pro's vendor configuration interface (USB cable or 2.4 GHz receiver). Every profile write is read back byte-for-byte from the controller and verified before reporting success. On firmware `7.2.2.8`, live testing reads standard Windows **XInput (`XInputGetStateEx`, including the Guide button)** so you see exactly what games receive — including remaps, turbo, and hardware gyro-to-stick output — with zero RF interference.
 
+> [!TIP]
+> **Testing Your Changes:** By design, OpenStation stages edits as a draft so you never accidentally overwrite a slot while tweaking settings. Click **Save** in the top-right title bar to write your stick, trigger, gyro, button, or lighting changes to the controller before testing them live. *(Live real-time preview with automatic revert on discard is planned for a future release.)*
+
 ---
 
 ## Installation
